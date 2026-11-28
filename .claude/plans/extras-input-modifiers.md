@@ -102,58 +102,25 @@ The user approved changes to bevy_brp_extras with the full SDLC (2026-11-15). Pu
 
 ### Phase 3 — MCP tools, docs and change notes  · status: done
 
-#### Work Order
+#### As-built
 
-**Goal:** the `brp_extras_click_mouse` and `brp_extras_drag_mouse` MCP tools expose `modifiers`, and the docs and change notes describe both changes.
-
-**Spec:**
-- `mcp/src/brp_tools/mouse.rs`: add `Modifier { Shift, Control, Alt, Super }` (the same name as the extras type) with `Clone, Serialize, Deserialize, JsonSchema` (both params types derive `Clone`), doc comment per variant. It wraps no Bevy type, so it takes no `Wrapper` suffix.
-- `ClickMouseParams` and `DragMouseParams`: add
-  ```rust
-  /// Keyboard modifiers held for the whole click or drag (Shift, Control, Alt, Super)
-  #[serde(default, skip_serializing_if = "Vec::is_empty")]
-  pub modifiers: Vec<Modifier>,
-  ```
-  An empty list means no modifiers. Do not use `Option<Vec<_>>`. The JsonSchema lists the four names.
-- MCP schema (`mcp/src/tool/parameters.rs`): today `handle_array_type` (:334) reads only the item `type`, and `add_string_array_property` (:198) writes items as plain `string`, so the registered tool schema drops the four names. Carry the item `enum` (from an inline enum or a resolved item `$ref`) through to the registered schema. Done when the registered `brp_extras_click_mouse` and `brp_extras_drag_mouse` schemas have an optional `modifiers` array whose items list `Shift`, `Control`, `Alt`, `Super`.
-- Help text: add a modifier example to `brp_extras_click_mouse.txt` (`{"button": "Left", "modifiers": ["Shift"]}` — Shift+click to add to a selection) and to `brp_extras_drag_mouse.txt`. Say that the modifier keys are pressed with the button. Say that a modifier is released one frame after the button of the last request that holds it, so overlapping requests in any window share the hold. In `brp_extras_click_mouse.txt`, replace "press and immediate release" (line 1): the button is held for the click duration (default 100 ms), then released. In `brp_extras_drag_mouse.txt`, also say that a drag first moves to `start` on its own frame, before this drag presses its modifiers and button. In `brp_extras_move_mouse.txt`, say that extras writes the cursor position without marking the `Window` changed, so a move by itself does not warp the OS cursor; another per-frame `Window` writer can still cause a warp and, on Wayland, one `could not set cursor position` error per move. Name Bevy 0.20.1's `TextInputPlugin` (bevy_ui_widgets, in `DefaultPlugins`) as such a writer.
-- Tests beside the tool files:
-  - Params with `modifiers` serialize to the extras wire form. Params without it leave the field out.
-  - Both MCP results keep the modifier echo from the extras response. MCP serialization forwards a duplicate list as given; it adds no duplicate filter of its own.
-  - The MCP params reject an unknown name (`Hyper`) with an error that names the four valid values.
-  - The registered schema test for the `modifiers` enum items (see MCP schema above).
-- Create `.claude/integration_tests/input_modifiers.md` for the `extras_plugin` example (`mouse.md` needs the `mouse_test` example, so it is not the place). Steps: Shift+click, Control+drag, the keyboard messages the example logs, the response echoes, a request with `["Control","Shift","Control"]` whose response echoes `["Control","Shift"]`, and a direct BRP call with `Hyper` that returns INVALID_PARAMS naming `modifiers` and `Hyper`.
-- `.claude/scripts/integration_tests/mouse_test.sh` (showrunner add-on, 2026-11-16): the script reads flat response fields, but the `mouse_test` example nests them, so 58 checks fail on the Phase 1 tree. Make the script read the nested fields. The example also reports named states, not booleans: `ButtonPress::{Pressed, Released}` (`mouse_test.rs:93`) and `GizmoState::{Active, Inactive}` (`mouse_test.rs:114`); the script compares booleans at `mouse_test.sh:363` and `:545`. Compare the named states. Keep every existing check. Done when `mouse_test.sh <port>` passes against the `mouse_test` example.
-- `extras/CHANGELOG.md` and `mcp/CHANGELOG.md` under `[Unreleased]`: `### Added` modifiers on click and drag; `### Fixed` simulated moves no longer mark the `Window` changed, so extras no longer causes an OS cursor warp (and a Wayland `could not set cursor position` error) per move. State the condition: an app with another per-frame `Window` writer, such as Bevy 0.20.1's `TextInputPlugin`, still warps. The as-built document states the same condition.
-- `extras/README.md` mouse section: one line for `modifiers`.
-- `docs/as-built/input-modifiers.md`: written by the as-built step at the end of the run.
+- `Modifier { Shift, Control, Alt, Super }` in `mcp/src/brp_tools/mouse.rs` derives `Debug, Clone, Copy, Serialize, Deserialize, JsonSchema`. `ClickMouseParams` and `DragMouseParams` carry `modifiers: Vec<Modifier>` with `#[serde(default, skip_serializing_if = "Vec::is_empty")]`; an empty list sends no field.
+- MCP forwards a modifier list as given. Extras drops duplicates, keeps first-occurrence order and echoes the list in the raw result. An unknown name fails the MCP decode with the four valid names; a direct BRP call fails with INVALID_PARAMS naming `modifiers` and the value.
+- The registered tool schema keeps array item `enum` values from inline enums and resolved item `$ref`s, so `modifiers` items list `Shift`, `Control`, `Alt`, `Super`.
+- The help text says the click button is held for 100 ms, modifiers press with the button and release one frame after the button of the last holder, a drag moves to `start` on its own frame first, and a move does not mark the `Window` changed. The change notes and README carry the same facts and the `TextInputPlugin` condition.
+- `mouse_test.sh` reads the nested response fields and compares the named states `ButtonPress::{Pressed, Released}` and `GizmoState::{Active, Inactive}`.
 
 **Files:**
-- `mcp/src/brp_tools/mouse.rs`, `mcp/src/brp_tools/tools/brp_extras_click_mouse.rs`, `mcp/src/brp_tools/tools/brp_extras_drag_mouse.rs`
-- `mcp/src/tool/parameters.rs` — array item enums in the registered schema, and its tests
-- `mcp/help_text/brp_extras_click_mouse.txt`, `mcp/help_text/brp_extras_drag_mouse.txt`, `mcp/help_text/brp_extras_move_mouse.txt`
-- `.claude/integration_tests/input_modifiers.md`
-- `.claude/scripts/integration_tests/mouse_test.sh`
-- `extras/CHANGELOG.md`, `mcp/CHANGELOG.md`, `extras/README.md`
+- `mcp/src/brp_tools/mouse.rs` — `Modifier` and the shared params test helper.
+- `mcp/src/brp_tools/tools/brp_extras_click_mouse.rs`, `mcp/src/brp_tools/tools/brp_extras_drag_mouse.rs` — `modifiers` fields; serialization, unknown-name and echo tests.
+- `mcp/src/tool/parameters.rs` — array item enums in the registered schema; `mouse_tool_schemas_list_optional_modifier_items`, `inline_string_array_schema_preserves_item_enum`.
+- `mcp/help_text/brp_extras_click_mouse.txt`, `brp_extras_drag_mouse.txt`, `brp_extras_move_mouse.txt` — tool text.
+- `.claude/integration_tests/input_modifiers.md` — live check against the `extras_plugin` example.
+- `.claude/scripts/integration_tests/mouse_test.sh` — live check against the `mouse_test` example.
+- `extras/CHANGELOG.md`, `mcp/CHANGELOG.md`, `extras/README.md` — `[Unreleased]` entries and the README line.
 
-**Workers:** 2 writers — code and docs split by file.
-- `impl` — the four `mcp/src` files, the `Modifier` type, the schema change and the tool and schema tests; hub: `mcp/src/brp_tools/mouse.rs`, `mcp/src/tool/parameters.rs`.
-- `test` — opens as impl: the help text, `input_modifiers.md`, `mouse_test.sh`, change notes and README.
-
-**State:** none
-
-**Constraints from prior phases:**
-- The extras wire field is `modifiers: [String]` with values `Shift`, `Control`, `Alt`, `Super`. Unknown values are an INVALID_PARAMS error that names `modifiers`. The extras drop duplicates and keep first-occurrence order. Responses echo `modifiers` only when it is not empty.
-- The MCP result types carry the raw extras response, so the echo needs a test, not a new field.
-- Simulated moves bypass `Window` change detection (Phase 2, `support::record_cursor_position`).
-- Measured 2026-11-16 (Phase 2 live check, Wayland): the `extras_plugin` example and Hana both still log one `could not set cursor position` per cursor write. Cause: Bevy 0.20.1 `TextInputPlugin` (`bevy_ui_widgets` `text_input.rs:649`) writes `window.ime_enabled` every frame, so the `Window` is changed every frame and bevy_winit warps to each simulated position. extras cannot reach bevy_winit's `CachedWindow` (`pub(crate)`). Upstream issue B5 in hanadocs `bevy-issues.md`; Hana removes the plugin from its own plugin set.
-- A drag moves to `start` on its own frame first, before this drag presses its modifiers and button (`DragState::PositionStart`). It does not release a key or button that another request holds. Modifiers are pressed with the button. `HeldModifiers` counts holders per `Modifier` (`modifier.rs:95`): the release goes out one frame after the button of the last holder, in any window.
-
-**Acceptance gate:**
-- `bash ~/.claude/scripts/direct/verify.sh test bevy_brp_mcp` — the new tests pass, including the registered schema test for the `modifiers` enum items.
-- `bash ~/.claude/scripts/direct/verify.sh lint bevy_brp_mcp` — clean.
-- Unit director: `mouse_test.sh <port>` passes against the `mouse_test` example on a free port.
-- After the user reloads the MCP server: run `input_modifiers.md`, and record the app, port, requests, responses and keyboard log lines.
+**Gotchas:**
+- On Wayland the `extras_plugin` example logs about one `could not set cursor position` per drag frame (31 for a 30-frame drag), because `TextInputPlugin` changes the `Window` every frame.
 
 ## After the phases
 
