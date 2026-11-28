@@ -109,8 +109,7 @@ fn extract_from_components_object(params: &Value) -> Vec<String> {
     params
         .get(ParameterName::Components.as_ref())
         .and_then(Value::as_object)
-        .map(|object| object.keys().cloned().collect())
-        .unwrap_or_default()
+        .map_or_default(|object| object.keys().cloned().collect())
 }
 
 /// Extract type name from resource field in resource operations
@@ -118,8 +117,7 @@ fn extract_from_resource_field(params: &Value) -> Vec<String> {
     params
         .get(ParameterName::Resource.as_ref())
         .and_then(Value::as_str)
-        .map(|value| vec![String::from(value)])
-        .unwrap_or_default()
+        .map_or_default(|value| vec![String::from(value)])
 }
 
 /// Extract single component type from component field in mutation operations
@@ -127,8 +125,7 @@ fn extract_single_component_type(params: &Value) -> Vec<String> {
     params
         .get(ParameterName::Component.as_ref())
         .and_then(Value::as_str)
-        .map(|value| vec![String::from(value)])
-        .unwrap_or_default()
+        .map_or_default(|value| vec![String::from(value)])
 }
 
 /// Extract single resource type from resource field in mutation operations
@@ -136,8 +133,7 @@ fn extract_single_resource_type(params: &Value) -> Vec<String> {
     params
         .get(ParameterName::Resource.as_ref())
         .and_then(Value::as_str)
-        .map(|value| vec![String::from(value)])
-        .unwrap_or_default()
+        .map_or_default(|value| vec![String::from(value)])
 }
 
 #[cfg(test)]

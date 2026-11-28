@@ -650,14 +650,13 @@ pub(super) fn build_parameters_from<T: JsonSchema>() -> ParameterBuilder {
     let required_fields: HashSet<String> = root_obj
         .get_field(SchemaField::Required)
         .and_then(|r| r.as_array())
-        .map(|arr| {
+        .map_or_default(|arr| {
             arr.iter()
                 .filter_map(Value::as_str)
                 .into_strings()
                 .into_iter()
                 .collect()
-        })
-        .unwrap_or_default();
+        });
 
     for (field_name, field_value) in properties {
         let required = Required::from(required_fields.contains(field_name));

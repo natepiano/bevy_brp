@@ -244,8 +244,7 @@ impl MutationPathInternal {
     fn get_default_spawn_guidance(field_schema: &Value) -> String {
         let reflect_traits = field_schema
             .get_field_array(SchemaField::ReflectTypes)
-            .map(|arr| arr.iter().filter_map(Value::as_str).collect::<Vec<_>>())
-            .unwrap_or_default();
+            .map_or_default(|arr| arr.iter().filter_map(Value::as_str).collect::<Vec<_>>());
 
         // `EcsRole::Other` keeps the spawn wording used for components.
         let operation = match EcsRole::from(reflect_traits.as_slice()) {

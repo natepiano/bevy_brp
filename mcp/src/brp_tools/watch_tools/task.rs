@@ -151,7 +151,7 @@ async fn parse_sse_line(
             HAS_RESULT_FIELD: data.get(JSON_RPC_RESULT_FIELD).is_some(),
             HAS_ERROR_FIELD: data.get(JSON_RPC_ERROR_FIELD).is_some(),
             HAS_ID_FIELD: data.get(JSON_RPC_ID_FIELD).is_some(),
-            JSON_KEYS_FIELD: data.as_object().map(|o| o.keys().cloned().collect::<Vec<_>>()).unwrap_or_default(),
+            JSON_KEYS_FIELD: data.as_object().map_or_default(|o| o.keys().cloned().collect::<Vec<_>>()),
             TIMESTAMP_FIELD: chrono::Local::now().to_rfc3339()
         })
     ).await;

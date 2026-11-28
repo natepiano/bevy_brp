@@ -105,8 +105,7 @@ impl TypeGuide {
         // Extract reflect traits for guidance generation and spawn/insert example
         let reflect_traits = registry_schema
             .get_field_array(SchemaField::ReflectTypes)
-            .map(|arr| arr.iter().filter_map(Value::as_str).into_strings())
-            .unwrap_or_default();
+            .map_or_default(|arr| arr.iter().filter_map(Value::as_str).into_strings());
 
         // Extract spawn/insert example (calls api.rs directly, no wrapper needed)
         let spawn_insert_example =

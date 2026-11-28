@@ -183,8 +183,7 @@ pub(in crate::brp_tools::brp_type_guide) fn collapse_immutable_component_paths(
         ComponentMutability::Immutable => {
             let reflect_traits = registry_schema
                 .get_field_array(SchemaField::ReflectTypes)
-                .map(|arr| arr.iter().filter_map(Value::as_str).collect::<Vec<_>>())
-                .unwrap_or_default();
+                .map_or_default(|arr| arr.iter().filter_map(Value::as_str).collect::<Vec<_>>());
             let ecs_role = EcsRole::from(reflect_traits.as_slice());
 
             mutation_paths
