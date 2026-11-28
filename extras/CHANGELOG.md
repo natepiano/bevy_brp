@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - Simulated moves and drag frames no longer mark `Window` changed, so each move alone no longer causes an OS cursor warp or Wayland error. Another per-frame `Window` writer, such as Bevy 0.20.1's `TextInputPlugin` in `bevy_ui_widgets`, still causes warps and `could not set cursor position` errors.
-- A drag moves to `start` before it presses its modifiers and button. The initial jump no longer contributes motion while this drag holds the button.
+- `brp_extras/drag_mouse` moves the cursor to `start` one frame before it presses the modifiers and button. The press frame has no cursor motion.
 
 ### Changed
 - Requires Bevy 0.20.1.

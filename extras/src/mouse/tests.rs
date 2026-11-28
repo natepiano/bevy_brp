@@ -290,7 +290,7 @@ fn assert_control_drag_timing(frames: &[InputFrame]) -> Result<(), String> {
         .iter()
         .filter(|frame| !frame.cursors.is_empty())
         .collect();
-    assert!(!motion_frames.is_empty(), "the drag must move the cursor");
+    assert_ne!(motion_frames.len(), 0, "the drag must move the cursor");
     for frame in motion_frames {
         assert!(frame.keyboard.iter().all(|event| {
             event.key_code != KeyCode::ControlLeft || event.state != ButtonState::Released
@@ -400,9 +400,9 @@ fn click_without_modifiers_sends_no_keyboard_input() -> Result<(), String> {
     advance_real_clock(&mut app, 0);
     advance_real_clock(&mut app, 0);
 
-    assert!(app.world().resource::<Messages<KeyboardInput>>().is_empty());
+    assert_eq!(app.world().resource::<Messages<KeyboardInput>>().len(), 0);
     let frames = &app.world().resource::<InputFrames>().0;
-    assert!(frames.iter().all(|frame| frame.keyboard.is_empty()));
+    assert_eq!(frames.iter().flat_map(|frame| &frame.keyboard).count(), 0);
     assert!(frames.iter().all(|frame| {
         frame
             .window_events
@@ -720,12 +720,14 @@ fn drag_frames_do_not_mark_the_window_changed() -> Result<(), String> {
 
 #[test]
 fn cursor_position_follows_the_drag() -> Result<(), String> {
+    const END: Vec2 = Vec2::new(40.0, 50.0);
+
     let mut app = app_with_paused_virtual_clock();
     let window = primary_window(&mut app)?;
     let mut cursor_events = MessageCursor::<CursorMoved>::default();
     drag_mouse_handler(
         In(Some(json!({
-            "button": "Left", "start": [10.0, 20.0], "end": [40.0, 50.0],
+            "button": "Left", "start": [10.0, 20.0], "end": [END.x, END.y],
             "frames": DRAG_FRAME_COUNT, "window": window.to_bits()
         }))),
         app.world_mut(),
@@ -752,56 +754,73 @@ fn cursor_position_follows_the_drag() -> Result<(), String> {
             Vec2::new(10.0, 20.0),
             Vec2::new(20.0, 30.0),
             Vec2::new(30.0, 40.0),
-            Vec2::new(40.0, 50.0),
+            END,
         ],
         "the Window cursor must follow every requested drag point"
     );
+    assert_eq!(window_component(&app, window)?.cursor_position(), Some(END));
+    assert_eq!(
+        app.world()
+            .resource::<cursor::SimulatedCursorPosition>()
+            .get_position(window),
+        END
+    );
+    for state in [ButtonState::Pressed, ButtonState::Released] {
+        assert_eq!(
+            button_events(&app, state),
+            [MouseButtonInput {
+                button: MouseButton::Left,
+                state,
+                window,
+            }]
+        );
+    }
     Ok(())
 }
 
-#[test]
-fn drag_start_jump_is_not_motion_while_the_button_is_held() -> Result<(), String> {
-    let mut app = app_with_paused_virtual_clock();
-    observe_input(&mut app);
-    move_mouse_handler(
-        In(Some(json!({ "position": [100.0, 50.0] }))),
-        app.world_mut(),
-    )
-    .map_err(|error| format!("the initial move must succeed: {error:?}"))?;
-    advance_real_clock(&mut app, 0);
-    app.world_mut().resource_mut::<InputFrames>().0.clear();
-    drag_mouse_handler(
-        In(Some(json!({
-            "button": "Middle", "start": [400.0, 150.0], "end": [430.0, 180.0],
-            "frames": DRAG_FRAME_COUNT, "modifiers": ["Control"]
-        }))),
-        app.world_mut(),
-    )
-    .map_err(|error| format!("the drag must succeed: {error:?}"))?;
-    for _ in 0..(DRAG_FRAME_COUNT + DRAG_COMPLETION_OVERHEAD_FRAMES) {
-        advance_real_clock(&mut app, 0);
-    }
-
-    let frames = &app.world().resource::<InputFrames>().0;
+fn assert_drag_start_frames(
+    frames: &[InputFrame],
+    window: Entity,
+    start: Vec2,
+    jump: Vec2,
+) -> Result<(), String> {
     let press_frame = mouse_button_frame(frames, MouseButton::Middle, ButtonState::Pressed)?;
     let release_frame = mouse_button_frame(frames, MouseButton::Middle, ButtonState::Released)?;
-    let jump = Vec2::new(300.0, 100.0);
     let jump_frame = frames
         .iter()
         .position(|frame| {
             frame
                 .cursors
                 .iter()
-                .any(|event| event.position == Vec2::new(400.0, 150.0) && event.delta == Some(jump))
+                .any(|event| event.position == start && event.delta == Some(jump))
         })
         .ok_or_else(|| String::from("the drag must send the initial jump"))?;
-    assert!(
-        jump_frame < press_frame,
-        "the initial jump must precede the button press"
+    assert_eq!(jump_frame + 1, press_frame);
+    let positioning = &frames[jump_frame];
+    assert_eq!(positioning.cursors.len(), 1);
+    assert_eq!(positioning.cursors[0].window, window);
+    assert_eq!(positioning.motion.len(), 1);
+    assert_eq!(positioning.motion[0].delta, jump);
+    assert!(!positioning.keys.pressed(KeyCode::ControlLeft));
+    assert_eq!(positioning.keyboard.len(), 0);
+    assert_eq!(positioning.buttons.len(), 0);
+
+    let press = &frames[press_frame];
+    assert_eq!(
+        press.buttons,
+        [MouseButtonInput {
+            button: MouseButton::Middle,
+            state: ButtonState::Pressed,
+            window,
+        }]
     );
-    assert!(!frames[jump_frame].keys.pressed(KeyCode::ControlLeft));
-    assert_eq!(frames[jump_frame].keyboard, Vec::<KeyboardInput>::new());
-    assert_eq!(frames[jump_frame].buttons, Vec::<MouseButtonInput>::new());
+    assert!(press.motion.iter().all(|event| event.delta == Vec2::ZERO));
+    assert!(
+        press
+            .cursors
+            .iter()
+            .all(|event| event.delta == Some(Vec2::ZERO))
+    );
     assert!(
         frames[press_frame..]
             .iter()
@@ -818,6 +837,54 @@ fn drag_start_jump_is_not_motion_while_the_button_is_held() -> Result<(), String
         Vec2::new(30.0, 30.0),
         "motion with the button held must equal end minus start"
     );
+    Ok(())
+}
+
+#[test]
+fn drag_start_jump_is_not_motion_while_the_button_is_held() -> Result<(), String> {
+    const START: Vec2 = Vec2::new(400.0, 150.0);
+    const END: Vec2 = Vec2::new(430.0, 180.0);
+
+    for initial in [Vec2::new(100.0, 50.0), Vec2::new(900.0, 700.0)] {
+        let mut app = app_with_paused_virtual_clock();
+        let window = primary_window(&mut app)?;
+        observe_input(&mut app);
+        move_mouse_handler(
+            In(Some(json!({ "position": [initial.x, initial.y] }))),
+            app.world_mut(),
+        )
+        .map_err(|error| format!("the initial move must succeed: {error:?}"))?;
+        advance_real_clock(&mut app, 0);
+        app.world_mut().resource_mut::<InputFrames>().0.clear();
+        drag_mouse_handler(
+            In(Some(json!({
+                "button": "Middle", "start": [START.x, START.y], "end": [END.x, END.y],
+                "frames": DRAG_FRAME_COUNT, "modifiers": ["Control"]
+            }))),
+            app.world_mut(),
+        )
+        .map_err(|error| format!("the drag must succeed: {error:?}"))?;
+
+        for _ in 0..2 {
+            advance_real_clock(&mut app, 0);
+            assert_eq!(
+                window_component(&app, window)?.cursor_position(),
+                Some(START)
+            );
+        }
+        assert_eq!(
+            app.world()
+                .resource::<cursor::SimulatedCursorPosition>()
+                .get_position(window),
+            START
+        );
+        for _ in 2..(DRAG_FRAME_COUNT + DRAG_COMPLETION_OVERHEAD_FRAMES) {
+            advance_real_clock(&mut app, 0);
+        }
+
+        let frames = &app.world().resource::<InputFrames>().0;
+        assert_drag_start_frames(frames, window, START, START - initial)?;
+    }
     Ok(())
 }
 

@@ -214,7 +214,9 @@
 //! - `window` (u64, optional)
 //!
 //! ### `brp_extras/drag_mouse`
-//! Performs a smooth drag with linear interpolation over a number of frames.
+//! Uses linear interpolation to move the cursor over the requested frames.
+//! The cursor moves to `start` one frame before the button press.
+//! The press frame has no cursor motion.
 //! - `button` (string, required)
 //! - `start` ([f32; 2], required): starting position
 //! - `end` ([f32; 2], required): ending position
