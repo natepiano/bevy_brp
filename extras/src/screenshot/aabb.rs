@@ -109,8 +109,7 @@ fn resolve_hierarchy(
 fn descendants(world: &World, entity: Entity) -> impl Iterator<Item = Entity> {
     let mut stack = world
         .get::<Children>(entity)
-        .map(|children| children.to_vec())
-        .unwrap_or_default();
+        .map_or_default(|children| children.to_vec());
     std::iter::from_fn(move || {
         let next = stack.pop()?;
         if let Some(children) = world.get::<Children>(next) {
