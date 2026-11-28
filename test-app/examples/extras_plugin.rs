@@ -2303,7 +2303,7 @@ fn track_keyboard_input(
 
                 // Add to complete combination if not already there
                 if !history.complete_combination.contains(&key_str) {
-                    history.complete_combination.push(key_str.clone());
+                    history.complete_combination.push(key_str);
                 }
             },
             bevy::input::ButtonState::Released => {
