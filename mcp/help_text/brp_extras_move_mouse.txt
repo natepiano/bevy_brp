@@ -1,5 +1,10 @@
 Moves the mouse cursor in Bevy apps via bevy_brp_extras. Supports both delta (relative) and absolute position movement with optional window targeting.
 
+Extras records the simulated position without marking the Window changed, so a move by itself does not warp the OS cursor.
+Another Window change can cause a warp to the last simulated position.
+A per-frame Window writer can still cause one warp per move and, on Wayland, one "could not set cursor position" error per move.
+Bevy 0.20.1's TextInputPlugin in bevy_ui_widgets is such a writer when DefaultPlugins includes it.
+
 Movement modes:
 - Delta: Relative movement from current position
 - Absolute: Move to specific coordinates

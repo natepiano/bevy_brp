@@ -200,12 +200,16 @@ impl ParameterBuilder {
         name: &str,
         description: &str,
         required: Required,
+        enum_values: Vec<Value>,
     ) -> Self {
         let mut prop = Map::new();
         prop.insert_field(SchemaField::Type.as_ref(), JsonSchemaType::Array);
 
         let mut items = Map::new();
         items.insert_field(SchemaField::Type.as_ref(), JsonSchemaType::String);
+        if !enum_values.is_empty() {
+            items.insert_field("enum", enum_values);
+        }
         prop.insert_field(SchemaField::Items.as_ref(), items);
 
         prop.insert_field(SchemaField::Description.as_ref(), description);
@@ -334,16 +338,15 @@ impl ParameterBuilder {
 fn handle_array_type(object: &Map<String, Value>) -> ParameterType {
     object
         .get_field(SchemaField::Items)
-        .and_then(|items| items.as_object())
-        .and_then(|items_obj| items_obj.get_field(SchemaField::Type))
-        .and_then(Value::as_str)
-        .map_or(ParameterType::Any, |item_type_str| match item_type_str {
-            s if s == JsonSchemaType::String.as_ref() => ParameterType::StringArray,
-            s if s == JsonSchemaType::Integer.as_ref() || s == JsonSchemaType::Number.as_ref() => {
-                ParameterType::NumberArray
+        .and_then(schema_from_value)
+        .map_or(
+            ParameterType::Any,
+            |items| match map_schema_type_to_parameter_type(&items) {
+                ParameterType::String => ParameterType::StringArray,
+                ParameterType::Number => ParameterType::NumberArray,
+                _ => ParameterType::Any,
             },
-            _ => ParameterType::Any,
-        })
+        )
 }
 
 /// Handle string type values from schema type field
@@ -661,9 +664,15 @@ pub(super) fn build_parameters_from<T: JsonSchema>() -> ParameterBuilder {
 
         let resolved_value = resolve_schema_value(field_value, defs.and_then(Value::as_object));
 
-        let Some(field_schema) = schema_from_value(resolved_value) else {
+        let Some(mut field_schema) = schema_from_value(resolved_value) else {
             continue; // Skip non-schema values
         };
+        if let Some(items) = field_schema
+            .as_object_mut()
+            .and_then(|object| object.get_mut(SchemaField::Items.as_ref()))
+        {
+            *items = resolve_schema_value(items, defs.and_then(Value::as_object)).clone();
+        }
         let param_type = map_schema_type_to_parameter_type(&field_schema);
 
         // Extract description from schema if available
@@ -694,7 +703,17 @@ pub(super) fn build_parameters_from<T: JsonSchema>() -> ParameterBuilder {
                 parameter_builder.add_boolean_property(field_name, description, required)
             },
             ParameterType::StringArray => {
-                parameter_builder.add_string_array_property(field_name, description, required)
+                let enum_values = field_schema
+                    .as_object()
+                    .and_then(|object| object.get_field(SchemaField::Items))
+                    .and_then(string_enum_values)
+                    .unwrap_or_default();
+                parameter_builder.add_string_array_property(
+                    field_name,
+                    description,
+                    required,
+                    enum_values,
+                )
             },
             ParameterType::NumberArray => {
                 parameter_builder.add_number_array_property(field_name, description, required)
@@ -715,6 +734,8 @@ pub(super) fn build_parameters_from<T: JsonSchema>() -> ParameterBuilder {
 mod tests {
     use std::error::Error;
 
+    use schemars::Schema;
+    use schemars::SchemaGenerator;
     use serde_json::Map;
     use serde_json::Value;
 
@@ -727,12 +748,54 @@ mod tests {
     use crate::brp_tools::SendMouseButtonParams;
     use crate::brp_tools::SetGamepadAxisParams;
     use crate::brp_tools::SetGamepadButtonParams;
+    use crate::tool::ToolName;
 
     const TEST_COMPONENT_ID: &str = "42";
     const TEST_INSTANCE_COUNT: &str = "3";
     const TEST_PORT: u16 = 15702;
     const TEST_PORT_TEXT: &str = "15702";
     const TEST_TARGET_NAME: &str = "42";
+
+    #[test]
+    fn mouse_tool_schemas_list_optional_modifier_items() {
+        for tool_name in [ToolName::BrpExtrasClickMouse, ToolName::BrpExtrasDragMouse] {
+            let tool = tool_name.to_tool_def().to_tool();
+            let modifiers = &tool.input_schema["properties"]["modifiers"];
+            assert_eq!(modifiers["type"], "array");
+            assert_eq!(modifiers["items"]["type"], "string");
+            assert_eq!(
+                modifiers["items"]["enum"],
+                serde_json::json!(["Shift", "Control", "Alt", "Super"])
+            );
+            assert!(
+                tool.input_schema["required"]
+                    .as_array()
+                    .is_some_and(|fields| !fields.contains(&serde_json::json!("modifiers")))
+            );
+        }
+    }
+
+    #[test]
+    fn inline_string_array_schema_preserves_item_enum() {
+        #[derive(serde::Serialize, schemars::JsonSchema)]
+        struct InlineStringArrayParams {
+            #[schemars(schema_with = "inline_string_array_schema")]
+            choices: Vec<String>,
+        }
+
+        fn inline_string_array_schema(_: &mut SchemaGenerator) -> Schema {
+            schemars::json_schema!({
+                "type": "array",
+                "items": {"type": "string", "enum": ["First", "Second"]}
+            })
+        }
+
+        let schema = build_parameters_from::<InlineStringArrayParams>().build();
+        assert_eq!(
+            schema["properties"]["choices"]["items"],
+            serde_json::json!({"type": "string", "enum": ["First", "Second"]})
+        );
+    }
 
     #[test]
     fn enum_field_lists_its_variants() {

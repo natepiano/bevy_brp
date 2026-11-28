@@ -11,9 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Requires Bevy 0.20.1.
 
 ### Added
+- `brp_extras_click_mouse` and `brp_extras_drag_mouse` expose optional `modifiers`: `Shift`, `Control`, `Alt`, `Super`. Overlapping requests across windows share each modifier hold.
 - `brp_launch` adds the features listed in the workspace root `Cargo.toml` under `[workspace.metadata.dev] features` to every non-release build, so a launch can share the workspace's `bevy/dynamic_linking` dev builds; release builds never get them, and a workspace without the key builds as before; an app binary skips the rebuild only when its last `brp_launch` build used the same feature list, so a binary from a plain `cargo build` is rebuilt with them
 
 ### Fixed
+- With the updated extras plugin, simulated moves and drag frames no longer mark `Window` changed. Each move alone no longer causes an OS cursor warp or Wayland error. Another per-frame `Window` writer, such as Bevy 0.20.1's `TextInputPlugin` in `bevy_ui_widgets`, still causes warps and `could not set cursor position` errors.
+- The click help now describes the default 100 ms button hold. The drag help describes startup positioning before this drag presses its modifiers and button.
 - Fix the `brp_extras_type_text` description saying it types one character per frame; each character is pressed on one frame and released on the next, so text goes in at one character every two frames
 
 ## [0.23.0] - 2026-10-09

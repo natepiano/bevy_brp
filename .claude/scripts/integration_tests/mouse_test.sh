@@ -218,7 +218,7 @@ assert_vec2() {
     assert_float_eq "${label}.y" "$ay" "$exp_y" "$tol"
 }
 
-assert_bool() {
+assert_state() {
     local label="$1" field="$2" expected="$3"
     local actual
     actual=$(echo "${TRACKER}" | jq -r ".${field}")
@@ -317,8 +317,8 @@ scenario_2_cursor_movement() {
     sleep 0.2
     get_tracker || { fail_ "Failed to get tracker"; return; }
 
-    assert_vec2 "primary_window_position" "primary_window_position" 250 180
-    assert_vec2 "secondary_window_position" "secondary_window_position" 120 110
+    assert_vec2 "cursor.primary.position" "cursor.primary.position" 250 180
+    assert_vec2 "cursor.secondary.position" "cursor.secondary.position" 120 110
 }
 
 # ---------------------------------------------------------------------------
@@ -343,17 +343,17 @@ scenario_3_mouse_buttons() {
 
     # All button timestamps should be > 0
     local left_ts right_ts mid_ts back_ts fwd_ts
-    left_ts=$(echo "${TRACKER}" | jq -r '.left_timestamp')
-    right_ts=$(echo "${TRACKER}" | jq -r '.right_timestamp')
-    mid_ts=$(echo "${TRACKER}" | jq -r '.middle_timestamp')
-    back_ts=$(echo "${TRACKER}" | jq -r '.back_timestamp')
-    fwd_ts=$(echo "${TRACKER}" | jq -r '.forward_timestamp')
+    left_ts=$(echo "${TRACKER}" | jq -r '.buttons.left.timestamp')
+    right_ts=$(echo "${TRACKER}" | jq -r '.buttons.right.timestamp')
+    mid_ts=$(echo "${TRACKER}" | jq -r '.buttons.middle.timestamp')
+    back_ts=$(echo "${TRACKER}" | jq -r '.buttons.back.timestamp')
+    fwd_ts=$(echo "${TRACKER}" | jq -r '.buttons.forward.timestamp')
 
-    assert_gt "left_timestamp" "$left_ts" 0
-    assert_gt "right_timestamp" "$right_ts" 0
-    assert_gt "middle_timestamp" "$mid_ts" 0
-    assert_gt "back_timestamp" "$back_ts" 0
-    assert_gt "forward_timestamp" "$fwd_ts" 0
+    assert_gt "buttons.left.timestamp" "$left_ts" 0
+    assert_gt "buttons.right.timestamp" "$right_ts" 0
+    assert_gt "buttons.middle.timestamp" "$mid_ts" 0
+    assert_gt "buttons.back.timestamp" "$back_ts" 0
+    assert_gt "buttons.forward.timestamp" "$fwd_ts" 0
 
     # Wait for all buttons to release
     sleep 0.2
@@ -361,11 +361,11 @@ scenario_3_mouse_buttons() {
     get_tracker || { fail_ "Failed to get tracker after release"; return; }
 
     # All buttons should be released
-    assert_bool "left_pressed" "left_pressed" "false"
-    assert_bool "right_pressed" "right_pressed" "false"
-    assert_bool "middle_pressed" "middle_pressed" "false"
-    assert_bool "back_pressed" "back_pressed" "false"
-    assert_bool "forward_pressed" "forward_pressed" "false"
+    assert_state "buttons.left.pressed" "buttons.left.pressed" "Released"
+    assert_state "buttons.right.pressed" "buttons.right.pressed" "Released"
+    assert_state "buttons.middle.pressed" "buttons.middle.pressed" "Released"
+    assert_state "buttons.back.pressed" "buttons.back.pressed" "Released"
+    assert_state "buttons.forward.pressed" "buttons.forward.pressed" "Released"
 }
 
 # ---------------------------------------------------------------------------
@@ -398,19 +398,19 @@ scenario_4_scroll() {
     get_tracker || { fail_ "Failed to get tracker"; return; }
 
     local psx psy psu ssx ssy ssu
-    psx=$(echo "${TRACKER}" | jq -r '.primary_scroll_x_total')
-    psy=$(echo "${TRACKER}" | jq -r '.primary_scroll_y_total')
-    psu=$(echo "${TRACKER}" | jq -r '.primary_scroll_unit')
-    ssx=$(echo "${TRACKER}" | jq -r '.secondary_scroll_x_total')
-    ssy=$(echo "${TRACKER}" | jq -r '.secondary_scroll_y_total')
-    ssu=$(echo "${TRACKER}" | jq -r '.secondary_scroll_unit')
+    psx=$(echo "${TRACKER}" | jq -r '.scroll.primary.horizontal')
+    psy=$(echo "${TRACKER}" | jq -r '.scroll.primary.vertical')
+    psu=$(echo "${TRACKER}" | jq -r '.scroll.primary.unit')
+    ssx=$(echo "${TRACKER}" | jq -r '.scroll.secondary.horizontal')
+    ssy=$(echo "${TRACKER}" | jq -r '.scroll.secondary.vertical')
+    ssu=$(echo "${TRACKER}" | jq -r '.scroll.secondary.unit')
 
-    assert_float_eq "primary_scroll_x_total" "$psx" 3.0 0.1
-    assert_float_eq "primary_scroll_y_total" "$psy" 105.0 0.1
-    assert_string_eq "primary_scroll_unit" "$psu" "Pixel"
-    assert_float_eq "secondary_scroll_x_total" "$ssx" -2.0 0.1
-    assert_float_eq "secondary_scroll_y_total" "$ssy" 54.0 0.1
-    assert_string_eq "secondary_scroll_unit" "$ssu" "Pixel"
+    assert_float_eq "scroll.primary.horizontal" "$psx" 3.0 0.1
+    assert_float_eq "scroll.primary.vertical" "$psy" 105.0 0.1
+    assert_string_eq "scroll.primary.unit" "$psu" "Pixel"
+    assert_float_eq "scroll.secondary.horizontal" "$ssx" -2.0 0.1
+    assert_float_eq "scroll.secondary.vertical" "$ssy" 54.0 0.1
+    assert_string_eq "scroll.secondary.unit" "$ssu" "Pixel"
 }
 
 # ---------------------------------------------------------------------------
@@ -444,19 +444,19 @@ scenario_5_gestures() {
     get_tracker || { fail_ "Failed to get tracker"; return; }
 
     local pp pr pdt sp sr sdt
-    pp=$(echo "${TRACKER}" | jq -r '.primary_pinch_total')
-    pr=$(echo "${TRACKER}" | jq -r '.primary_rotation_total')
-    pdt=$(echo "${TRACKER}" | jq -r '.primary_double_tap_timestamp')
-    sp=$(echo "${TRACKER}" | jq -r '.secondary_pinch_total')
-    sr=$(echo "${TRACKER}" | jq -r '.secondary_rotation_total')
-    sdt=$(echo "${TRACKER}" | jq -r '.secondary_double_tap_timestamp')
+    pp=$(echo "${TRACKER}" | jq -r '.gestures.primary.pinch_total')
+    pr=$(echo "${TRACKER}" | jq -r '.gestures.primary.rotation_total')
+    pdt=$(echo "${TRACKER}" | jq -r '.gestures.primary.double_tap_timestamp')
+    sp=$(echo "${TRACKER}" | jq -r '.gestures.secondary.pinch_total')
+    sr=$(echo "${TRACKER}" | jq -r '.gestures.secondary.rotation_total')
+    sdt=$(echo "${TRACKER}" | jq -r '.gestures.secondary.double_tap_timestamp')
 
-    assert_float_eq "primary_pinch_total" "$pp" 1.5 0.1
-    assert_float_eq "primary_rotation_total" "$pr" 0.5 0.1
-    assert_gt "primary_double_tap_timestamp" "$pdt" 0
-    assert_float_eq "secondary_pinch_total" "$sp" 3.5 0.1
-    assert_float_eq "secondary_rotation_total" "$sr" 0.3 0.1
-    assert_gt "secondary_double_tap_timestamp" "$sdt" 0
+    assert_float_eq "gestures.primary.pinch_total" "$pp" 1.5 0.1
+    assert_float_eq "gestures.primary.rotation_total" "$pr" 0.5 0.1
+    assert_gt "gestures.primary.double_tap_timestamp" "$pdt" 0
+    assert_float_eq "gestures.secondary.pinch_total" "$sp" 3.5 0.1
+    assert_float_eq "gestures.secondary.rotation_total" "$sr" 0.3 0.1
+    assert_gt "gestures.secondary.double_tap_timestamp" "$sdt" 0
 }
 
 # ---------------------------------------------------------------------------
@@ -487,22 +487,22 @@ scenario_6_clicks() {
 
     get_tracker || { fail_ "Failed to get tracker"; return; }
 
-    assert_vec2 "primary_click_position" "primary_click_position" 250 175
-    assert_vec2 "primary_doubleclick_position" "primary_doubleclick_position" 250 175
+    assert_vec2 "clicks.primary.position" "clicks.primary.position" 250 175
+    assert_vec2 "clicks.primary.double_position" "clicks.primary.double_position" 250 175
 
-    assert_vec2 "secondary_click_position" "secondary_click_position" 150 120
-    assert_vec2 "secondary_doubleclick_position" "secondary_doubleclick_position" 150 120
+    assert_vec2 "clicks.secondary.position" "clicks.secondary.position" 150 120
+    assert_vec2 "clicks.secondary.double_position" "clicks.secondary.double_position" 150 120
 
     local pcts pdcts scts sdcts
-    pcts=$(echo "${TRACKER}" | jq -r '.primary_click_timestamp')
-    pdcts=$(echo "${TRACKER}" | jq -r '.primary_doubleclick_timestamp')
-    scts=$(echo "${TRACKER}" | jq -r '.secondary_click_timestamp')
-    sdcts=$(echo "${TRACKER}" | jq -r '.secondary_doubleclick_timestamp')
+    pcts=$(echo "${TRACKER}" | jq -r '.clicks.primary.timestamp')
+    pdcts=$(echo "${TRACKER}" | jq -r '.clicks.primary.double_timestamp')
+    scts=$(echo "${TRACKER}" | jq -r '.clicks.secondary.timestamp')
+    sdcts=$(echo "${TRACKER}" | jq -r '.clicks.secondary.double_timestamp')
 
-    assert_gt "primary_click_timestamp" "$pcts" 0
-    assert_gt "primary_doubleclick_timestamp" "$pdcts" 0
-    assert_gt "secondary_click_timestamp" "$scts" 0
-    assert_gt "secondary_doubleclick_timestamp" "$sdcts" 0
+    assert_gt "clicks.primary.timestamp" "$pcts" 0
+    assert_gt "clicks.primary.double_timestamp" "$pdcts" 0
+    assert_gt "clicks.secondary.timestamp" "$scts" 0
+    assert_gt "clicks.secondary.double_timestamp" "$sdcts" 0
 }
 
 # ---------------------------------------------------------------------------
@@ -521,8 +521,8 @@ scenario_7_drags() {
 
     get_tracker || { fail_ "Failed to get tracker"; return; }
 
-    assert_vec2 "primary_window_position (post-drag)" "primary_window_position" 300 200
-    assert_vec2 "secondary_window_position (post-drag)" "secondary_window_position" 150 150
+    assert_vec2 "cursor.primary.position (post-drag)" "cursor.primary.position" 300 200
+    assert_vec2 "cursor.secondary.position (post-drag)" "cursor.secondary.position" 150 150
 }
 
 # ---------------------------------------------------------------------------
@@ -540,9 +540,9 @@ scenario_8_picking() {
 
     get_tracker || { fail_ "Failed to get tracker"; return; }
     local pcc
-    pcc=$(echo "${TRACKER}" | jq -r '.primary_picking_click_count')
-    assert_gt "primary_picking_click_count" "$pcc" 0
-    assert_bool "primary_picking_gizmo_active" "primary_picking_gizmo_active" "true"
+    pcc=$(echo "${TRACKER}" | jq -r '.picking.primary.clicks')
+    assert_gt "picking.primary.clicks" "$pcc" 0
+    assert_state "picking.primary.gizmo_active" "picking.primary.gizmo_active" "Active"
 
     # Wait, then double-click primary cuboid
     sleep 0.6
@@ -552,8 +552,8 @@ scenario_8_picking() {
 
     get_tracker || { fail_ "Failed to get tracker"; return; }
     local pdcc
-    pdcc=$(echo "${TRACKER}" | jq -r '.primary_picking_doubleclick_count')
-    assert_gt "primary_picking_doubleclick_count" "$pdcc" 0
+    pdcc=$(echo "${TRACKER}" | jq -r '.picking.primary.double_clicks')
+    assert_gt "picking.primary.double_clicks" "$pdcc" 0
 
     # Click away from cuboid on primary (deselect)
     move_mouse_abs 50 50 "$PRIMARY_WINDOW" || return
@@ -561,7 +561,7 @@ scenario_8_picking() {
     sleep 0.2
 
     get_tracker || { fail_ "Failed to get tracker"; return; }
-    assert_bool "primary_picking_gizmo_active (deselected)" "primary_picking_gizmo_active" "false"
+    assert_state "picking.primary.gizmo_active (deselected)" "picking.primary.gizmo_active" "Inactive"
 
     # Click secondary cuboid
     move_mouse_abs 300 200 "$SECONDARY_WINDOW" || return
@@ -570,9 +570,9 @@ scenario_8_picking() {
 
     get_tracker || { fail_ "Failed to get tracker"; return; }
     local scc
-    scc=$(echo "${TRACKER}" | jq -r '.secondary_picking_click_count')
-    assert_gt "secondary_picking_click_count" "$scc" 0
-    assert_bool "secondary_picking_gizmo_active" "secondary_picking_gizmo_active" "true"
+    scc=$(echo "${TRACKER}" | jq -r '.picking.secondary.clicks')
+    assert_gt "picking.secondary.clicks" "$scc" 0
+    assert_state "picking.secondary.gizmo_active" "picking.secondary.gizmo_active" "Active"
 
     # Wait, then double-click secondary cuboid
     sleep 0.6
@@ -582,8 +582,8 @@ scenario_8_picking() {
 
     get_tracker || { fail_ "Failed to get tracker"; return; }
     local sdcc
-    sdcc=$(echo "${TRACKER}" | jq -r '.secondary_picking_doubleclick_count')
-    assert_gt "secondary_picking_doubleclick_count" "$sdcc" 0
+    sdcc=$(echo "${TRACKER}" | jq -r '.picking.secondary.double_clicks')
+    assert_gt "picking.secondary.double_clicks" "$sdcc" 0
 
     # Click away from cuboid on secondary (deselect)
     move_mouse_abs 50 50 "$SECONDARY_WINDOW" || return
@@ -591,7 +591,7 @@ scenario_8_picking() {
     sleep 0.2
 
     get_tracker || { fail_ "Failed to get tracker"; return; }
-    assert_bool "secondary_picking_gizmo_active (deselected)" "secondary_picking_gizmo_active" "false"
+    assert_state "picking.secondary.gizmo_active (deselected)" "picking.secondary.gizmo_active" "Inactive"
 }
 
 # ---------------------------------------------------------------------------
@@ -605,34 +605,34 @@ scenario_9_final_verification() {
     get_tracker || { fail_ "Failed to get tracker"; return; }
 
     # All buttons released
-    assert_bool "left_pressed (final)" "left_pressed" "false"
-    assert_bool "right_pressed (final)" "right_pressed" "false"
-    assert_bool "middle_pressed (final)" "middle_pressed" "false"
-    assert_bool "back_pressed (final)" "back_pressed" "false"
-    assert_bool "forward_pressed (final)" "forward_pressed" "false"
+    assert_state "buttons.left.pressed (final)" "buttons.left.pressed" "Released"
+    assert_state "buttons.right.pressed (final)" "buttons.right.pressed" "Released"
+    assert_state "buttons.middle.pressed (final)" "buttons.middle.pressed" "Released"
+    assert_state "buttons.back.pressed (final)" "buttons.back.pressed" "Released"
+    assert_state "buttons.forward.pressed (final)" "buttons.forward.pressed" "Released"
 
     # Picking counts > 0 on both windows
     local pcc pdcc scc sdcc
-    pcc=$(echo "${TRACKER}" | jq -r '.primary_picking_click_count')
-    pdcc=$(echo "${TRACKER}" | jq -r '.primary_picking_doubleclick_count')
-    scc=$(echo "${TRACKER}" | jq -r '.secondary_picking_click_count')
-    sdcc=$(echo "${TRACKER}" | jq -r '.secondary_picking_doubleclick_count')
+    pcc=$(echo "${TRACKER}" | jq -r '.picking.primary.clicks')
+    pdcc=$(echo "${TRACKER}" | jq -r '.picking.primary.double_clicks')
+    scc=$(echo "${TRACKER}" | jq -r '.picking.secondary.clicks')
+    sdcc=$(echo "${TRACKER}" | jq -r '.picking.secondary.double_clicks')
 
-    assert_gt "primary_picking_click_count (final)" "$pcc" 0
-    assert_gt "primary_picking_doubleclick_count (final)" "$pdcc" 0
-    assert_gt "secondary_picking_click_count (final)" "$scc" 0
-    assert_gt "secondary_picking_doubleclick_count (final)" "$sdcc" 0
+    assert_gt "picking.primary.clicks (final)" "$pcc" 0
+    assert_gt "picking.primary.double_clicks (final)" "$pdcc" 0
+    assert_gt "picking.secondary.clicks (final)" "$scc" 0
+    assert_gt "picking.secondary.double_clicks (final)" "$sdcc" 0
 
     # Both gizmos deselected
-    assert_bool "primary_picking_gizmo_active (final)" "primary_picking_gizmo_active" "false"
-    assert_bool "secondary_picking_gizmo_active (final)" "secondary_picking_gizmo_active" "false"
+    assert_state "picking.primary.gizmo_active (final)" "picking.primary.gizmo_active" "Inactive"
+    assert_state "picking.secondary.gizmo_active (final)" "picking.secondary.gizmo_active" "Inactive"
 
     # Scroll totals reflect test values
     local psy ssy
-    psy=$(echo "${TRACKER}" | jq -r '.primary_scroll_y_total')
-    ssy=$(echo "${TRACKER}" | jq -r '.secondary_scroll_y_total')
-    assert_float_eq "primary_scroll_y_total (final)" "$psy" 105.0 0.1
-    assert_float_eq "secondary_scroll_y_total (final)" "$ssy" 54.0 0.1
+    psy=$(echo "${TRACKER}" | jq -r '.scroll.primary.vertical')
+    ssy=$(echo "${TRACKER}" | jq -r '.scroll.secondary.vertical')
+    assert_float_eq "scroll.primary.vertical (final)" "$psy" 105.0 0.1
+    assert_float_eq "scroll.secondary.vertical (final)" "$ssy" 54.0 0.1
 }
 
 # ---------------------------------------------------------------------------

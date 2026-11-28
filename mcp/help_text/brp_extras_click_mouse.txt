@@ -1,12 +1,18 @@
-Clicks a mouse button in Bevy apps via bevy_brp_extras. Performs a simple click (press and immediate release) with default 100ms timing.
+Clicks a mouse button in Bevy apps via bevy_brp_extras. The button stays pressed for the default click duration of 100 ms, then releases.
 
 Button options: Left, Right, Middle, Back, Forward
+Optional modifiers: Shift, Control, Alt, Super. These names select the left modifier keys. An omitted or empty list adds no modifiers.
+
+The request presses the modifier keys before the button and holds them throughout the click.
+A modifier releases one frame after the button of the last request that holds it.
+Overlapping requests in any window share the modifier hold.
 
 Examples:
 ```json
 {"button": "Left"}              // Click left button
 {"button": "Right"}             // Click right button
 {"button": "Middle"}            // Click middle button (wheel)
+{"button": "Left", "modifiers": ["Shift"]} // Shift+click to add to a selection in apps that support it
 ```
 
 Prerequisites: bevy_brp_extras dependency and BrpExtrasPlugin registered.

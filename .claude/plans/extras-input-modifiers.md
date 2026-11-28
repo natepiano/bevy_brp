@@ -100,7 +100,7 @@ The user approved changes to bevy_brp_extras with the full SDLC (2026-11-15). Pu
 
 **Ruled out:** a drag that releases buttons or modifiers another request holds before its start move — the hold belongs to the other request.
 
-### Phase 3 — MCP tools, docs and change notes  · status: todo
+### Phase 3 — MCP tools, docs and change notes  · status: done
 
 #### Work Order
 

@@ -1,6 +1,12 @@
-Performs a smooth drag operation from start to end position via bevy_brp_extras. Interpolates cursor movement over specified number of frames while holding button pressed.
+Drags from start to end via bevy_brp_extras. The drag first moves to start on its own frame, before this drag presses its modifiers and button.
+It then interpolates cursor movement over the specified number of frames while holding the button pressed.
 
 Button options: Left, Right, Middle, Back, Forward
+Optional modifiers: Shift, Control, Alt, Super. These names select the left modifier keys. An omitted or empty list adds no modifiers.
+
+The drag presses the modifier keys before the button and holds them throughout the drag.
+A modifier releases one frame after the button of the last request that holds it.
+Overlapping requests in any window share the modifier hold. Startup positioning does not release keys or buttons that another request holds.
 
 Examples:
 ```json
@@ -9,7 +15,15 @@ Examples:
   "start": [100.0, 100.0],
   "end": [300.0, 200.0],
   "frames": 30
-}  // Drag over 30 frames for smooth animation
+}  // Drag over 30 frames
+
+{
+  "button": "Left",
+  "start": [100.0, 100.0],
+  "end": [300.0, 200.0],
+  "frames": 30,
+  "modifiers": ["Control"]
+}  // Hold Control during the drag
 ```
 
 Prerequisites: bevy_brp_extras dependency and BrpExtrasPlugin registered.

@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `click_mouse` and `drag_mouse` accept optional `modifiers`: `Shift`, `Control`, `Alt`, `Super`. Overlapping requests across windows share each modifier hold.
+
+### Fixed
+- Simulated moves and drag frames no longer mark `Window` changed, so each move alone no longer causes an OS cursor warp or Wayland error. Another per-frame `Window` writer, such as Bevy 0.20.1's `TextInputPlugin` in `bevy_ui_widgets`, still causes warps and `could not set cursor position` errors.
+- A drag moves to `start` before it presses its modifiers and button. The initial jump no longer contributes motion while this drag holds the button.
+
 ### Changed
 - Requires Bevy 0.20.1.
 
