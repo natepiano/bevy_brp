@@ -1,0 +1,7 @@
+# Every build, local and CI, uses this toolchain, so a Rust release changes
+# nothing until one commit moves `channel`. rustfmt comes from nightly
+# (`cargo +nightly fmt`), so it is not listed here.
+[toolchain]
+channel    = "1.100.1"
+components = ["clippy", "rust-analyzer", "rust-src"]
+profile    = "minimal"
