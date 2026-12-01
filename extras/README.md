@@ -14,7 +14,7 @@ bevy_brp_extras does two things
 
 | bevy        | bevy_brp_extras |
 |-------------|-----------------|
-| 0.20        | 0.23.0          |
+| 0.20        | 0.24.0          |
 | 0.19        | 0.22.10         |
 | 0.18        | 0.19.0          |
 | 0.17        | 0.17.2          |
@@ -63,7 +63,7 @@ Add to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-bevy_brp_extras = "0.23.0"
+bevy_brp_extras = "0.24.0"
 ```
 
 Add the plugin to your Bevy app
