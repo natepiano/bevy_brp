@@ -191,9 +191,11 @@
 //! Button values: `"Left"`, `"Right"`, `"Middle"`, `"Back"`, `"Forward"`
 //!
 //! ### `brp_extras/click_mouse`
-//! Performs a click (press and immediate release).
+//! Performs a click: holds the button for 100 ms, then releases it.
 //! - `button` (string, required)
 //! - `window` (u64, optional)
+//! - `modifiers` (string array, optional): `"Shift"`, `"Control"`, `"Alt"`, `"Super"`, held for
+//!   the whole click
 //!
 //! ### `brp_extras/double_click_mouse`
 //! Performs two rapid clicks with configurable delay.
@@ -215,13 +217,15 @@
 //!
 //! ### `brp_extras/drag_mouse`
 //! Uses linear interpolation to move the cursor over the requested frames.
-//! The cursor moves to `start` one frame before the button press.
+//! The cursor moves to `start` one frame before the modifiers and button are pressed.
 //! The press frame has no cursor motion.
 //! - `button` (string, required)
 //! - `start` ([f32; 2], required): starting position
 //! - `end` ([f32; 2], required): ending position
 //! - `frames` (u32, required): number of frames to interpolate over
 //! - `window` (u64, optional)
+//! - `modifiers` (string array, optional): `"Shift"`, `"Control"`, `"Alt"`, `"Super"`, held for
+//!   the whole drag
 //!
 //! ### `brp_extras/scroll_mouse`
 //! Sends mouse wheel scroll events.
