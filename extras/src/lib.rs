@@ -194,8 +194,8 @@
 //! Performs a click: holds the button for 100 ms, then releases it.
 //! - `button` (string, required)
 //! - `window` (u64, optional)
-//! - `modifiers` (string array, optional): `"Shift"`, `"Control"`, `"Alt"`, `"Super"`, held for
-//!   the whole click
+//! - `modifiers` (string array, optional): `"Shift"`, `"Control"`, `"Alt"`, `"Super"`, held for the
+//!   whole click
 //!
 //! ### `brp_extras/double_click_mouse`
 //! Performs two rapid clicks with configurable delay.
@@ -224,8 +224,8 @@
 //! - `end` ([f32; 2], required): ending position
 //! - `frames` (u32, required): number of frames to interpolate over
 //! - `window` (u64, optional)
-//! - `modifiers` (string array, optional): `"Shift"`, `"Control"`, `"Alt"`, `"Super"`, held for
-//!   the whole drag
+//! - `modifiers` (string array, optional): `"Shift"`, `"Control"`, `"Alt"`, `"Super"`, held for the
+//!   whole drag
 //!
 //! ### `brp_extras/scroll_mouse`
 //! Sends mouse wheel scroll events.
