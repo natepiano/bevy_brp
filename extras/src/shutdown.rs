@@ -26,7 +26,6 @@ pub(crate) struct PendingShutdown {
 )]
 pub(crate) fn handler(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
     info!("BRP EXTRAS SHUTDOWN METHOD CALLED - scheduling deferred shutdown");
-    info!("Call stack: {:?}", std::backtrace::Backtrace::capture());
 
     // Schedule shutdown for a few frames from now to allow the response to be sent
     world.insert_resource(PendingShutdown {
