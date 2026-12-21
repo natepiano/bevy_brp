@@ -23,7 +23,7 @@ bevy_brp_extras does two things
 
 ## BRP Methods
 
-- **App Lifecycle**: `screenshot`, `shutdown`, `set_window_title`, `get_diagnostics`
+- **App Lifecycle**: `screenshot`, `start_recording`, `stop_recording`, `shutdown`, `set_window_title`, `get_diagnostics`
 - **Keyboard**: `send_keys`, `type_text`
 - **Mouse**: `click_mouse`, `double_click_mouse`, `send_mouse_button`, `move_mouse`, `drag_mouse`, `scroll_mouse`
 - `click_mouse` and `drag_mouse` accept optional `modifiers`: `Shift`, `Control`, `Alt`, `Super`.
@@ -52,6 +52,34 @@ bevy = { version = "0.20.1", features = ["png"] }
 ```
 
 **Diagnostics note**: `get_diagnostics` requires the `diagnostics` cargo feature (enabled by default). Disable with `default-features = false` if you don't want `FrameTimeDiagnosticsPlugin` added to your app.
+
+### Recording
+
+Enable the optional `recording` feature of `bevy_brp_extras` in a native app.
+Install `ffmpeg` with `libx264` on Linux or Windows, or `h264_videotoolbox` on macOS.
+The app runs `ffmpeg` as a separate program. It links no encoder.
+
+The app records its primary window in real time without audio or the system pointer.
+Screenshots take priority over video frames.
+
+1. Call `brp_extras/start_recording` with `{"path":"clip.mp4","fps":30,"max_seconds":10}`.
+   The required `path` must end in `.mp4` and name a file in an existing folder.
+   Both `fps` and `max_seconds` accept positive integers and default to 60.
+   The app returns the absolute `path`, padded pixel `width` and `height`, `fps` and `encoder`.
+2. Call `brp_extras/stop_recording` without parameters.
+   The call waits for the complete MP4 and returns `path`, `duration` in seconds, `frames`, `repeated_frames`, `bytes` and `stop_reason`.
+   The video repeats frames when the app or encoder is late. The `repeated_frames` field counts these repeats.
+
+A successful manual stop returns `requested`.
+If you stop before the app captures the first frame, the call returns an error.
+The app has no frames to save.
+
+Recording stops at `max_seconds`, when the window changes size (`window_resized`) or when `ffmpeg` exits (`encoder_exited`).
+The app keeps the result in these three cases.
+Call `brp_extras/stop_recording` to get the result before you start another recording.
+
+At shutdown, the app finishes the file and logs the result. It keeps no result for a later call.
+If `ffmpeg` fails, the app reports the error and preserves any existing destination file.
 
 ## WASM Support
 

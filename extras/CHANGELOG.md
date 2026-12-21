@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Add `brp_extras/start_recording` and `brp_extras/stop_recording` for real-time MP4 capture with the optional `recording` feature and external `ffmpeg`.
+
 ## [0.24.1] - 2026-12-19
 
 ### Fixed

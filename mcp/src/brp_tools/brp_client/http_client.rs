@@ -4,6 +4,7 @@
 //! It encapsulates all HTTP-related operations including URL building, request sending,
 //! status checking, and response parsing.
 
+use std::time::Duration;
 use std::time::UNIX_EPOCH;
 
 use reqwest::Response;
@@ -23,7 +24,11 @@ use crate::brp_tools::Port;
 use crate::error::Error;
 use crate::error::Result;
 use crate::support::JsonObjectAccess;
+use crate::tool::BrpMethod;
 use crate::tool::ParameterName;
+
+/// Allow time for the recorder's 30-second finish limit and the HTTP response.
+const STOP_RECORDING_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// HTTP client for BRP communication
 pub(super) struct BrpHttpClient<'method> {
@@ -108,11 +113,16 @@ impl<'method> BrpHttpClient<'method> {
         let body = self.build_request_body();
         let client = reqwest::Client::new();
 
+        let timeout = if self.brp_method == BrpMethod::BrpExtrasStopRecording.as_str() {
+            STOP_RECORDING_TIMEOUT
+        } else {
+            HTTP_REQUEST_TIMEOUT
+        };
         let response = client
             .post(&url)
             .header(HTTP_HEADER_CONTENT_TYPE, HTTP_CONTENT_TYPE_JSON)
             .body(body.clone())
-            .timeout(HTTP_REQUEST_TIMEOUT)
+            .timeout(timeout)
             .send()
             .await;
 

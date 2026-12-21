@@ -1,0 +1,19 @@
+Record the app's own primary window in real time as a silent MP4.
+The app needs BrpExtrasPlugin and the recording feature of bevy_brp_extras.
+Install ffmpeg on the app host.
+
+Example
+{"path":"clip.mp4","fps":30,"max_seconds":10,"port":15702}
+
+Choose a path that ends in .mp4 in an existing folder on the app host.
+Use positive integers for fps and max_seconds. Both default to 60.
+The BRP port defaults to 15702.
+The app returns the absolute path, width, height, fps and encoder when recording starts.
+
+Call brp_extras_stop_recording to finish early.
+Recording stops at max_seconds, when the window changes size or when ffmpeg exits.
+The app keeps the result in these three cases.
+Call brp_extras_stop_recording to get the result before you start another recording.
+
+At shutdown, the app finishes the file and logs the result. It keeps no result for a later call.
+The repeated_frames count tells you how many frames the video repeats because the app or encoder was late.

@@ -42,6 +42,8 @@ A Model Context Protocol (MCP) server that enables AI coding assistants to launc
 ### Enhanced BRP Capabilities
 requires [bevy_brp_extras](https://crates.io/crates/bevy_brp_extras)
 - `brp_extras/screenshot` - Capture the full primary window or an entity crop by ID or unique exact name
+- `brp_extras/start_recording` - Record the primary window in real time
+- `brp_extras/stop_recording` - Finish the MP4 or retrieve the result after an automatic stop
 - `brp_extras/shutdown` - Gracefully shutdown the application
 - `brp_extras/send_keys` - Send keyboard input to the application
 - `brp_extras/type_text` - Type text sequentially (one character every two frames)
@@ -254,6 +256,23 @@ imports, and capability; it is not a promise that upstream UI crates vanish from
 because Bevy 0.20 `bevy_remote` already brings that dependency family transitively. Enabling `ui`
 also enables the Bevy text and sprite dependencies required by Bevy UI. Textual UI-tree or
 `snapshot` inspection remains a separate capability.
+
+### Record a video
+
+Enable the `recording` feature of `bevy_brp_extras` and register `BrpExtrasPlugin` in the native app.
+Install `ffmpeg` on the app host. The app records its own primary window in real time without sound.
+
+1. Call `brp_extras_start_recording` with `{"path":"clip.mp4","fps":30,"max_seconds":10,"port":15702}`.
+   Choose an existing folder on the app host and a file name that ends in `.mp4`.
+   Both `fps` and `max_seconds` default to 60. Both tools use port 15702 by default.
+2. Call `brp_extras_stop_recording` with `{"port":15702}` to finish the MP4 and get its path and statistics.
+   The `repeated_frames` count shows how many frames the video repeats because the app or encoder was late.
+
+Recording stops at `max_seconds`, when the window changes size or when `ffmpeg` exits.
+The app keeps the result in these three cases.
+Call `brp_extras_stop_recording` to get the result before you start another recording.
+
+At shutdown, the app finishes the file and logs the result. It keeps no result for a later call.
 
 ## Example Workflow
 

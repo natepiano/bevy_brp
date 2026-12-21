@@ -383,6 +383,14 @@ impl BrpClient {
 }
 
 pub(crate) fn method_not_found_message(method: &str, message: &str) -> String {
+    if matches!(
+        BrpMethod::from_str(method),
+        Some(BrpMethod::BrpExtrasStartRecording | BrpMethod::BrpExtrasStopRecording)
+    ) {
+        return format!(
+            "{message}. Enable the `recording` feature of bevy_brp_extras and register BrpExtrasPlugin in the app."
+        );
+    }
     if method.starts_with(BRP_EXTRAS_PREFIX) {
         format!(
             "{message}. This method requires the bevy_brp_extras crate to be added to your Bevy app with the BrpExtrasPlugin"

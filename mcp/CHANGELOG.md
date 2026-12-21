@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Add `brp_extras_start_recording` and `brp_extras_stop_recording` to record the primary window and retrieve the MP4 details.
+
 ## [0.24.1] - 2026-12-19
 
 ### Fixed

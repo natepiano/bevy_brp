@@ -114,6 +114,10 @@ use crate::brp_tools::SetWindowTitleParams;
 use crate::brp_tools::SetWindowTitleResult;
 use crate::brp_tools::SpawnEntityParams;
 use crate::brp_tools::SpawnEntityResult;
+use crate::brp_tools::StartRecordingParams;
+use crate::brp_tools::StartRecordingResult;
+use crate::brp_tools::StopRecordingParams;
+use crate::brp_tools::StopRecordingResult;
 use crate::brp_tools::StopWatchParams;
 use crate::brp_tools::TriggerEventParams;
 use crate::brp_tools::TriggerEventResult;
@@ -312,6 +316,20 @@ pub enum ToolName {
     /// `brp_extras_screenshot` - Capture screenshots
     #[brp_tool(brp_method = "brp_extras/screenshot")]
     BrpExtrasScreenshot,
+    /// `brp_extras_start_recording` - Start a video of the primary window
+    #[brp_tool(
+        brp_method = "brp_extras/start_recording",
+        params = "StartRecordingParams",
+        result = "StartRecordingResult"
+    )]
+    BrpExtrasStartRecording,
+    /// `brp_extras_stop_recording` - Finish the video and retrieve the file details
+    #[brp_tool(
+        brp_method = "brp_extras/stop_recording",
+        params = "StopRecordingParams",
+        result = "StopRecordingResult"
+    )]
+    BrpExtrasStopRecording,
     /// `brp_extras_send_keys` - Send keyboard input
     #[brp_tool(
         brp_method = "brp_extras/send_keys",
@@ -611,6 +629,16 @@ impl ToolName {
                 ToolCategory::Extras,
                 EnvironmentImpact::AdditiveNonIdempotent,
             ),
+            Self::BrpExtrasStartRecording => Annotation::new(
+                "start recording",
+                ToolCategory::Extras,
+                EnvironmentImpact::AdditiveNonIdempotent,
+            ),
+            Self::BrpExtrasStopRecording => Annotation::new(
+                "stop recording",
+                ToolCategory::Extras,
+                EnvironmentImpact::AdditiveNonIdempotent,
+            ),
             Self::BrpExtrasSendKeys => Annotation::new(
                 "send keys",
                 ToolCategory::Extras,
@@ -845,6 +873,12 @@ impl ToolName {
             Self::BrpExtrasScreenshot => {
                 Some(parameters::build_parameters_from::<ScreenshotParams>)
             },
+            Self::BrpExtrasStartRecording => {
+                Some(parameters::build_parameters_from::<StartRecordingParams>)
+            },
+            Self::BrpExtrasStopRecording => {
+                Some(parameters::build_parameters_from::<StopRecordingParams>)
+            },
             Self::BrpExtrasSendKeys => Some(parameters::build_parameters_from::<SendKeysParams>),
             Self::BrpExtrasTypeText => Some(parameters::build_parameters_from::<TypeTextParams>),
             Self::BrpExtrasSetWindowTitle => {
@@ -946,6 +980,8 @@ impl ToolName {
             Self::WorldSpawnEntity => Arc::new(WorldSpawnEntity),
             Self::WorldTriggerEvent => Arc::new(WorldTriggerEvent),
             Self::BrpExtrasScreenshot => Arc::new(BrpExtrasScreenshot),
+            Self::BrpExtrasStartRecording => Arc::new(BrpExtrasStartRecording),
+            Self::BrpExtrasStopRecording => Arc::new(BrpExtrasStopRecording),
             Self::BrpExtrasSendKeys => Arc::new(BrpExtrasSendKeys),
             Self::BrpExtrasTypeText => Arc::new(BrpExtrasTypeText),
             Self::BrpExtrasSetWindowTitle => Arc::new(BrpExtrasSetWindowTitle),
