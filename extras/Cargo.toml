@@ -47,6 +47,7 @@ tempfile.workspace = true
 default     = ["diagnostics", "gamepad", "ui"]
 diagnostics = []
 gamepad     = ["bevy/gamepad"]
+recording   = []
 ui          = ["bevy/bevy_ui"]
 
 [dev-dependencies]

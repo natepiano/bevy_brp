@@ -24,13 +24,7 @@ use crate::constants::SCREENSHOT_CAPTURE_DEADLINE;
 use crate::constants::SCREENSHOT_ENTITY_NAME;
 use crate::screenshot;
 use crate::screenshot::request::ScreenshotRequest;
-
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-struct FrameStamp(u64);
-
-impl FrameStamp {
-    const fn next(self) -> Self { Self(self.0.wrapping_add(1)) }
-}
+use crate::support::FrameStamp;
 
 enum CaptureStatus {
     Capturing(ScreenshotJob),

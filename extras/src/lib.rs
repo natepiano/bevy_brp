@@ -120,6 +120,21 @@
 //!
 //! Requires Bevy's `png` feature. Calls fail before enqueueing when PNG support is unavailable.
 //!
+//! ### `brp_extras/start_recording`
+//! Record the primary window in real time. Enable the native `recording` feature and install
+//! `ffmpeg` with `libx264` or, on macOS, `h264_videotoolbox`.
+//! - `path` (required) specifies an MP4 file with the extension `.mp4` in an existing folder.
+//! - `fps` and `max_seconds` are positive integers. Each defaults to 60.
+//!
+//! The result gives the absolute `path`, padded pixel `width` and `height`, `fps` and `encoder`.
+//! Screenshots take priority. The video excludes audio and the system pointer.
+//!
+//! ### `brp_extras/stop_recording`
+//! Stop the native recording. Omit the parameters. The response waits for file publication.
+//! It gives `path`, `duration` in seconds, `frames`, `repeated_frames`, `bytes` and `stop_reason`.
+//! A time limit, window resize, encoder exit or app shutdown also stops recording.
+//! After an automatic stop, retrieve the result before starting another recording.
+//!
 //! ### `brp_extras/shutdown`
 //! Schedules a graceful application shutdown. No parameters.
 //!
@@ -267,8 +282,12 @@ mod gamepad;
 mod keyboard;
 mod mouse;
 mod plugin;
+#[cfg(all(feature = "recording", not(target_arch = "wasm32")))]
+mod recording;
 mod screenshot;
 mod shutdown;
+#[cfg(not(target_arch = "wasm32"))]
+mod support;
 mod window_event;
 mod window_title;
 

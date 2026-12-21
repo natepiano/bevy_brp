@@ -53,6 +53,8 @@ use super::screenshot;
 use super::screenshot::ScreenshotPlugin;
 use super::shutdown;
 use super::window_title;
+#[cfg(all(feature = "recording", not(target_arch = "wasm32")))]
+use crate::recording::RecordingPlugin;
 
 // ---------------------------------------------------------------------------
 // Plugin struct and const shorthand
@@ -371,6 +373,8 @@ fn build_shared(app: &mut App) {
     app.add_plugins(KeyboardPlugin);
     app.add_plugins(MousePlugin);
     app.add_plugins(ScreenshotPlugin);
+    #[cfg(all(feature = "recording", not(target_arch = "wasm32")))]
+    app.add_plugins(RecordingPlugin);
 
     // Register every reflected component so `registry.schema` reports `componentInfo.mutable`
     // for components nothing has spawned yet
@@ -498,6 +502,13 @@ fn register_extras_methods(world: &mut World) {
     let methods = {
         let mut methods = methods;
         methods.extend(gamepad::remote_methods(world));
+        methods
+    };
+
+    #[cfg(all(feature = "recording", not(target_arch = "wasm32")))]
+    let methods = {
+        let mut methods = methods;
+        methods.extend(crate::recording::remote_methods(world));
         methods
     };
 

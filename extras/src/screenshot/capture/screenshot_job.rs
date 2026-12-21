@@ -14,12 +14,12 @@ use bevy::tasks::IoTaskPool;
 use bevy_remote::BrpError;
 use bevy_remote::BrpResult;
 use bevy_remote::error_codes::INTERNAL_ERROR;
-use tempfile::NamedTempFile;
 use tempfile::TempPath;
 
 use super::target_rgb_image::EncodedCapture;
 use super::target_rgb_image::TargetRgbImage;
 use crate::screenshot::CaptureResponseMetadata;
+use crate::support;
 
 pub(super) type ImageConverter = fn(Image, Option<URect>) -> BrpResult<TargetRgbImage>;
 
@@ -140,7 +140,7 @@ pub(super) fn create_temporary_file(destination: &Path, bytes: &[u8]) -> BrpResu
         ))
     })?;
 
-    let mut named_temp_file = NamedTempFile::new_in(parent).map_err(|error| {
+    let mut named_temp_file = support::temporary_capture(parent).map_err(|error| {
         capture_error(format!(
             "Failed to create temporary screenshot beside {}: {error}",
             destination.display()
@@ -251,6 +251,18 @@ mod tests {
 
         let blocking_file = temp_dir.path().join("blocking-file");
         fs::write(&blocking_file, b"not a directory")?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+
+            create_temporary_file(&destination, b"published")
+                .map_err(|error| io::Error::other(error.message))?
+                .persist(&destination)?;
+            assert_eq!(
+                destination.metadata()?.permissions().mode(),
+                blocking_file.metadata()?.permissions().mode()
+            );
+        }
         let error_destination = blocking_file.join("capture.png");
         assert!(create_temporary_file(&error_destination, b"bytes").is_err());
         Ok(())

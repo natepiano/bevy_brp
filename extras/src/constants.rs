@@ -37,6 +37,10 @@ pub(crate) const METHOD_SET_GAMEPAD_AXIS: &str = "set_gamepad_axis";
 pub(crate) const METHOD_SET_GAMEPAD_BUTTON: &str = "set_gamepad_button";
 pub(crate) const METHOD_SET_WINDOW_TITLE: &str = "set_window_title";
 pub(crate) const METHOD_SHUTDOWN: &str = "shutdown";
+#[cfg(all(feature = "recording", not(target_arch = "wasm32")))]
+pub(crate) const METHOD_START_RECORDING: &str = "start_recording";
+#[cfg(all(feature = "recording", not(target_arch = "wasm32")))]
+pub(crate) const METHOD_STOP_RECORDING: &str = "stop_recording";
 pub(crate) const METHOD_TYPE_TEXT: &str = "type_text";
 
 // environment variables
@@ -91,8 +95,18 @@ pub(crate) const DIAGNOSTICS_MAX_HISTORY_LEN_FIELD: &str = "max_history_len";
 pub(crate) const DIAGNOSTICS_SMOOTHED_FIELD: &str = "smoothed";
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const RESPONSE_BOUNDS_KIND_FIELD: &str = "bounds_kind";
+#[cfg(all(feature = "recording", not(target_arch = "wasm32")))]
+pub(crate) const RESPONSE_BYTES_FIELD: &str = "bytes";
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const RESPONSE_CAPTURE_KIND_FIELD: &str = "capture_kind";
+#[cfg(all(feature = "recording", not(target_arch = "wasm32")))]
+pub(crate) const RESPONSE_DURATION_FIELD: &str = "duration";
+#[cfg(all(feature = "recording", not(target_arch = "wasm32")))]
+pub(crate) const RESPONSE_ENCODER_FIELD: &str = "encoder";
+#[cfg(all(feature = "recording", not(target_arch = "wasm32")))]
+pub(crate) const RESPONSE_FPS_FIELD: &str = "fps";
+#[cfg(all(feature = "recording", not(target_arch = "wasm32")))]
+pub(crate) const RESPONSE_FRAMES_FIELD: &str = "frames";
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const RESPONSE_HEIGHT_FIELD: &str = "height";
 pub(crate) const RESPONSE_MESSAGE_FIELD: &str = "message";
@@ -102,13 +116,19 @@ pub(crate) const RESPONSE_NEW_TITLE_FIELD: &str = "new_title";
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const RESPONSE_NOTE_FIELD: &str = "note";
 pub(crate) const RESPONSE_OLD_TITLE_FIELD: &str = "old_title";
+#[cfg(all(feature = "recording", not(target_arch = "wasm32")))]
+pub(crate) const RESPONSE_PATH_FIELD: &str = "path";
 pub(crate) const RESPONSE_PID_FIELD: &str = "pid";
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const RESPONSE_REASON_FIELD: &str = "reason";
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const RESPONSE_RECT_FIELD: &str = "rect";
+#[cfg(all(feature = "recording", not(target_arch = "wasm32")))]
+pub(crate) const RESPONSE_REPEATED_FRAMES_FIELD: &str = "repeated_frames";
 pub(crate) const RESPONSE_STATUS_FIELD: &str = "status";
 pub(crate) const RESPONSE_STATUS_SUCCESS: &str = "success";
+#[cfg(all(feature = "recording", not(target_arch = "wasm32")))]
+pub(crate) const RESPONSE_STOP_REASON_FIELD: &str = "stop_reason";
 pub(crate) const RESPONSE_SUCCESS_FIELD: &str = "success";
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const RESPONSE_WIDTH_FIELD: &str = "width";
