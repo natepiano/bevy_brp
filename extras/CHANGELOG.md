@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Extras checks selected preconditions for Bevy's built-in remote methods.
+  It checks constructors, reflection data, target existence, mutability and set elements.
+  - Bevy can still panic when it hashes map keys or converts nested sets to dynamic values.
+    Bevy can convert nested sets when it extends a list, inserts a map value or adds a set element.
+  - If a component has a custom read accessor and no world registration, Bevy cannot supply
+    mutability data. Extras cannot check immutability in this case.
+  - The guards do not check work inside a registered deserializer.
+  - If only `FromWorld` can construct a type, supply complete list elements and map values
+    during mutation.
+  - If only `FromWorld` can construct an enum, supply every field of the requested variant.
+  - If an alias starts a watch, use that alias to read buffered events after the target disappears.
+
 ## [0.24.1] - 2026-12-19
 
 ### Fixed

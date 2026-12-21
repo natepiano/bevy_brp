@@ -6,6 +6,7 @@ use std::sync::Mutex;
 #[cfg(feature = "diagnostics")]
 use bevy::diagnostic::FrameTimeDiagnosticsPlugin;
 use bevy::prelude::*;
+use bevy::render::RenderApp;
 #[cfg(not(target_arch = "wasm32"))]
 use bevy::window::PrimaryWindow;
 use bevy_remote::RemoteMethodSystemId;
@@ -53,6 +54,9 @@ use super::screenshot;
 use super::screenshot::ScreenshotPlugin;
 use super::shutdown;
 use super::window_title;
+
+#[path = "remote_guard/mod.rs"]
+mod remote_guard;
 
 // ---------------------------------------------------------------------------
 // Plugin struct and const shorthand
@@ -359,6 +363,10 @@ fn build_shared(app: &mut App) {
 
     // Register extras methods into the existing `RemoteMethods` resource
     register_extras_methods(app.world_mut());
+    remote_guard::install(app.world_mut());
+    if let Some(render) = app.get_sub_app_mut(RenderApp) {
+        remote_guard::install(render.world_mut());
+    }
 
     // Defensively add `FrameTimeDiagnosticsPlugin` if not already installed
     #[cfg(feature = "diagnostics")]

@@ -79,6 +79,34 @@
 //!
 //! # Available BRP Methods
 //!
+//! ## Checks for built-in methods
+//!
+//! Extras checks selected preconditions for Bevy's built-in methods in the main and render worlds.
+//! Custom handlers and aliases keep their original behavior.
+//!
+//! - `world.write_message` and `world.trigger_event` check whether the type has a suitable
+//!   constructor.
+//! - `world.spawn_entity`, `world.insert_components` and `world.insert_resources` check reflection
+//!   data and constructor requirements before insertion.
+//! - `world.mutate_components` and `world.mutate_resources` check target existence and mutability.
+//!   Extras checks new collection elements and tests set elements for reflected hashing and
+//!   equality.
+//! - `world.reparent_entities` checks the parent and children.
+//! - `world.observe+watch` checks the target when the watch starts.
+//!
+//! ### Limits
+//!
+//! - Bevy can still panic when it hashes map keys or converts nested sets to dynamic values. This
+//!   conversion can occur when Bevy extends a list, inserts a new map value or adds a set element.
+//! - If a component has a custom read accessor and no world registration, Bevy cannot supply
+//!   mutability data. Extras cannot check immutability in this case.
+//! - The guards do not check work inside a registered deserializer.
+//! - If only `FromWorld` can construct a type, supply complete list elements and map values during
+//!   mutation.
+//! - If only `FromWorld` can construct an enum, supply every field of the requested variant.
+//! - If an alias starts a watch, use that alias to read buffered events after the target
+//!   disappears. The guarded method can reject the missing target.
+//!
 //! ## App Lifecycle
 //!
 //! ### `brp_extras/screenshot`
