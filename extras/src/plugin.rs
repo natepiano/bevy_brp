@@ -50,13 +50,11 @@ use super::keyboard;
 use super::keyboard::KeyboardPlugin;
 use super::mouse;
 use super::mouse::MousePlugin;
+use super::remote_guard;
 use super::screenshot;
 use super::screenshot::ScreenshotPlugin;
 use super::shutdown;
 use super::window_title;
-
-#[path = "remote_guard/mod.rs"]
-mod remote_guard;
 
 // ---------------------------------------------------------------------------
 // Plugin struct and const shorthand
@@ -573,5 +571,45 @@ mod tests {
 
         assert!(methods.get(&screenshot_method).is_some());
         assert!(methods.get(UNEXPECTED_ENTITY_CAPTURE_METHOD).is_none());
+    }
+
+    #[test]
+    fn both_worlds_reject_incomplete_file_drops() -> Result<(), String> {
+        use bevy::app::SubApp;
+        use bevy::render::RenderScheduleOrder;
+        use bevy::window::FileDragAndDrop;
+        use bevy_remote::builtin_methods::BRP_WRITE_MESSAGE_METHOD;
+        use bevy_remote::error_codes::INVALID_PARAMS;
+        use serde_json::json;
+
+        let mut app = App::new();
+        app.register_type::<FileDragAndDrop>();
+        let mut render = SubApp::new();
+        render.init_resource::<RenderScheduleOrder>();
+        render.init_resource::<AppTypeRegistry>();
+        render.register_type::<FileDragAndDrop>();
+        app.insert_sub_app(RenderApp, render);
+        build_shared(&mut app);
+        let check = |world: &mut World| -> Result<(), String> {
+            let Some(RemoteMethodSystemId::Instant(id)) = world
+                .resource::<RemoteMethods>()
+                .get(BRP_WRITE_MESSAGE_METHOD)
+                .copied()
+            else {
+                return Err("Missing message handler".into());
+            };
+            let name = FileDragAndDrop::type_path();
+            let result = world
+                .run_system_with(id, Some(json!({"message":name})))
+                .map_err(|error| error.to_string())?;
+            assert!(
+                matches!(&result, Err(error) if error.code == INVALID_PARAMS
+                && error.message == format!("{name} needs a complete `value`")),
+                "{result:?}"
+            );
+            Ok(())
+        };
+        check(app.world_mut())?;
+        check(app.sub_app_mut(RenderApp).world_mut())
     }
 }

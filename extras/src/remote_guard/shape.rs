@@ -31,10 +31,10 @@ pub(super) fn matches_type(info: &TypeInfo, value: &dyn PartialReflect, fields: 
                 })
         },
         (TypeInfo::Tuple(ty), ReflectRef::Tuple(data)) => {
-            data.field_len() == ty.field_len() && data.iter_fields().all(child)
+            matches_sequence(ty.field_len(), data.field_len(), data.iter_fields(), child)
         },
         (TypeInfo::TupleStruct(ty), ReflectRef::TupleStruct(data)) => {
-            data.field_len() == ty.field_len() && data.iter_fields().all(child)
+            matches_sequence(ty.field_len(), data.field_len(), data.iter_fields(), child)
         },
         (TypeInfo::Enum(ty), ReflectRef::Enum(data)) => match ty.variant(data.variant_name()) {
             Some(VariantInfo::Unit(_)) => data.field_len() == 0,
@@ -50,7 +50,7 @@ pub(super) fn matches_type(info: &TypeInfo, value: &dyn PartialReflect, fields: 
         },
         (TypeInfo::List(_), ReflectRef::List(data)) => data.iter().all(complete),
         (TypeInfo::Array(ty), ReflectRef::Array(data)) => {
-            data.len() == ty.capacity() && data.iter().all(child)
+            matches_sequence(ty.capacity(), data.len(), data.iter(), child)
         },
         (TypeInfo::Map(_), ReflectRef::Map(data)) => data
             .iter()
@@ -67,4 +67,13 @@ fn complete(value: &dyn PartialReflect) -> bool {
     value
         .get_represented_type_info()
         .is_some_and(|ty| matches_type(ty, value, Fields::Complete))
+}
+
+fn matches_sequence<'a>(
+    expected: usize,
+    actual: usize,
+    mut values: impl Iterator<Item = &'a dyn PartialReflect>,
+    child: impl FnMut(&'a dyn PartialReflect) -> bool,
+) -> bool {
+    actual == expected && values.all(child)
 }

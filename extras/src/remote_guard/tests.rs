@@ -2,6 +2,7 @@
 
 use std::any::TypeId;
 use std::borrow::Cow;
+use std::collections::HashMap;
 
 use bevy::diagnostic::FrameCountPlugin;
 use bevy::ecs::reflect::ReflectComponentFns;
@@ -11,8 +12,10 @@ use bevy::window::ExitCondition;
 use bevy::window::FileDragAndDrop;
 use bevy::window::WindowPlugin;
 use bevy_remote::RemoteMethods;
+use bevy_remote::error_codes::COMPONENT_ERROR;
 use bevy_remote::error_codes::ENTITY_NOT_FOUND;
 use bevy_remote::error_codes::INVALID_PARAMS;
+use bevy_remote::error_codes::RESOURCE_ERROR;
 use serde_json::json;
 
 use super::*;
@@ -48,7 +51,8 @@ fn app() -> App {
             ..default()
         },
     ));
-    super::super::build_shared(&mut app);
+    app.add_plugins(bevy_remote::RemotePlugin::default());
+    install(app.world_mut());
     app.register_type::<FileDragAndDrop>()
         .register_type::<SelectFile>()
         .register_type::<Position>()
@@ -107,6 +111,10 @@ fn file_drop_requires_a_value_and_the_next_message_arrives() -> Result<(), Strin
 #[test]
 fn event_requires_its_fields() -> Result<(), String> {
     let mut app = app();
+    app.init_resource::<Sequence>();
+    app.add_observer(|event: On<SelectFile>, mut received: ResMut<Sequence>| {
+        received.0 = event.index;
+    });
     let name = SelectFile::type_path();
     for params in [json!({"event": name}), json!({"event": name, "value": {}})] {
         assert_incomplete(call(&mut app, brp::BRP_TRIGGER_EVENT_METHOD, params)?, name);
@@ -119,6 +127,7 @@ fn event_requires_its_fields() -> Result<(), String> {
         )?,
         Ok(Value::Null)
     );
+    assert_eq!(app.world().resource::<Sequence>().0, 1);
     Ok(())
 }
 
@@ -138,6 +147,334 @@ fn bevy_reports_unknown_types_wrong_roles_and_malformed_values() -> Result<(), S
             expected
         );
     }
+    Ok(())
+}
+
+fn assert_unhashable(result: BrpResult, name: &str) {
+    assert_eq!(
+        result,
+        Err(brp_request::invalid_params(format!(
+            "{name} cannot be hashed or compared"
+        )))
+    );
+}
+
+#[derive(Event, Reflect)]
+#[reflect(Event, from_reflect = false)]
+struct NoConstructor {
+    index: u32,
+}
+
+#[test]
+fn a_complete_event_without_a_constructor_reports_the_missing_traits() -> Result<(), String> {
+    let mut app = app();
+    app.register_type::<NoConstructor>();
+    let name = NoConstructor::type_path();
+    let params = json!({"event":name, "value":{"index":1}});
+    assert_eq!(
+        call(&mut app, brp::BRP_TRIGGER_EVENT_METHOD, params)?,
+        Err(brp_request::invalid_params(format!(
+            "{name} needs a working FromReflect, ReflectDefault or ReflectFromWorld constructor"
+        )))
+    );
+    Ok(())
+}
+
+#[derive(Resource, Reflect)]
+struct UnreflectedResource {
+    count: u32,
+}
+
+#[test]
+fn insert_reports_missing_resource_reflection() -> Result<(), String> {
+    let mut app = app();
+    app.register_type::<UnreflectedResource>()
+        .insert_resource(UnreflectedResource { count: 1 });
+    let name = UnreflectedResource::type_path();
+    let params = json!({"resource":name,"value":{"count":2}});
+    assert_eq!(
+        call(&mut app, brp::BRP_INSERT_RESOURCE_METHOD, params)?,
+        Err(brp_request::invalid_params(format!(
+            "{name} needs resource reflection"
+        )))
+    );
+    assert_eq!(app.world().resource::<UnreflectedResource>().count, 1);
+    Ok(())
+}
+
+#[derive(Bundle, Reflect)]
+#[reflect(Bundle)]
+struct Placement {
+    position: Position,
+}
+
+#[test]
+fn spawn_inserts_a_bundle_and_insert_updates_its_component() -> Result<(), String> {
+    let mut app = app();
+    app.register_type::<Placement>();
+    let spawn = json!({"components":{(Placement::type_path()):{"position":{"x":4}}}});
+    let response =
+        call(&mut app, brp::BRP_SPAWN_ENTITY_METHOD, spawn)?.map_err(|error| error.message)?;
+    let entity = serde_json::from_value::<Entity>(response["entity"].clone())
+        .map_err(|error| error.to_string())?;
+    assert!(matches!(
+        app.world().get::<Position>(entity),
+        Some(Position { x: 4 })
+    ));
+    let insert = json!({"entity":entity,"components":{(Position::type_path()):{"x":7}}});
+    assert_eq!(
+        call(&mut app, brp::BRP_INSERT_COMPONENTS_METHOD, insert)?,
+        Ok(Value::Null)
+    );
+    assert!(matches!(
+        app.world().get::<Position>(entity),
+        Some(Position { x: 7 })
+    ));
+    Ok(())
+}
+
+#[test]
+fn insert_replaces_a_resource() -> Result<(), String> {
+    let mut app = app();
+    let params = json!({"resource":Limit::type_path(),"value":{"count":8}});
+    assert_eq!(
+        call(&mut app, brp::BRP_INSERT_RESOURCE_METHOD, params)?,
+        Ok(Value::Null)
+    );
+    assert_eq!(app.world().resource::<Limit>().count, 8);
+    Ok(())
+}
+
+#[test]
+fn reparent_moves_a_child_and_null_removes_the_parent() -> Result<(), String> {
+    let mut app = app();
+    let first = app.world_mut().spawn_empty().id();
+    let second = app.world_mut().spawn_empty().id();
+    let child = app.world_mut().spawn(ChildOf(first)).id();
+    let method = brp::BRP_REPARENT_ENTITIES_METHOD;
+    let move_child = json!({"parent":second,"entities":[child]});
+    assert_eq!(call(&mut app, method, move_child)?, Ok(Value::Null));
+    assert_eq!(
+        app.world().get::<ChildOf>(child).map(ChildOf::parent),
+        Some(second)
+    );
+    let invalid = json!({"parent":second,"entities":[second]});
+    assert_eq!(
+        call(&mut app, method, invalid)?,
+        Err(BrpError::self_reparent(second))
+    );
+    let detach = json!({"parent":null,"entities":[child]});
+    assert_eq!(call(&mut app, method, detach)?, Ok(Value::Null));
+    assert!(app.world().get::<ChildOf>(child).is_none());
+    Ok(())
+}
+
+#[derive(Reflect, Default)]
+enum Mode {
+    #[default]
+    Off,
+    On {
+        level: u32,
+    },
+    Automatic {
+        #[reflect(default)]
+        level: u32,
+    },
+}
+
+#[derive(Component, Reflect, Default)]
+#[reflect(Component, Default)]
+struct Settings {
+    mode: Mode,
+    gain: u32,
+}
+
+#[test]
+fn partial_settings_use_defaults_and_an_invalid_variant_keeps_the_settings() -> Result<(), String> {
+    let mut app = app();
+    app.register_type::<Settings>();
+    let entity = app.world_mut().spawn_empty().id();
+    let method = brp::BRP_INSERT_COMPONENTS_METHOD;
+    let request =
+        |value: Value| json!({"entity":entity,"components":{(Settings::type_path()):value}});
+    assert_eq!(
+        call(&mut app, method, request(json!({"gain":4})))?,
+        Ok(Value::Null)
+    );
+    assert!(matches!(
+        app.world().get::<Settings>(entity),
+        Some(Settings {
+            mode: Mode::Off,
+            gain: 4,
+        })
+    ));
+    assert!(call(&mut app, method, request(json!({"mode":{"Unknown":{}}})))?.is_err());
+    assert!(matches!(
+        app.world().get::<Settings>(entity),
+        Some(Settings {
+            mode: Mode::Off,
+            gain: 4,
+        })
+    ));
+    Ok(())
+}
+
+#[derive(Event, Reflect, Default)]
+#[reflect(Event, Default, from_reflect = false)]
+struct ChangeMode {
+    mode:   Mode,
+    offset: u32,
+}
+
+#[test]
+fn reflected_default_accepts_a_partial_event_and_rejects_an_incomplete_variant()
+-> Result<(), String> {
+    let mut app = app();
+    app.register_type::<ChangeMode>()
+        .init_resource::<Sequence>();
+    app.add_observer(|event: On<ChangeMode>, mut received: ResMut<Sequence>| {
+        if let Mode::On { level } = &event.mode {
+            received.0 += *level + event.offset;
+        }
+    });
+    let name = ChangeMode::type_path();
+    let method = brp::BRP_TRIGGER_EVENT_METHOD;
+    let request = |fields: Value| json!({"event":name,"value":{"mode":{"On":fields}}});
+    assert_eq!(
+        call(&mut app, method, request(json!({"level":7})))?,
+        Ok(Value::Null)
+    );
+    assert_eq!(app.world().resource::<Sequence>().0, 7);
+    assert_eq!(
+        call(&mut app, method, request(json!({})))?,
+        Err(brp_request::invalid_params(format!(
+            "{name} needs a complete `value`"
+        )))
+    );
+    assert_eq!(app.world().resource::<Sequence>().0, 7);
+    Ok(())
+}
+
+#[derive(Reflect, Hash, PartialEq, Eq)]
+struct Id(u32);
+
+#[derive(Component, Reflect, Default)]
+#[reflect(Component)]
+struct Index {
+    entries:   HashMap<Id, u32>,
+    positions: HashMap<u32, Position>,
+}
+
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+struct OtherIndex {
+    entries: HashMap<Id, u32>,
+}
+
+#[test]
+fn spawn_preserves_the_first_component_parse_error_before_a_later_key_error() -> Result<(), String>
+{
+    let mut app = app();
+    app.register_type::<Index>().register_type::<OtherIndex>();
+    let mut params = json!({"components":{
+        (Index::type_path()): {"entries":{"5":1}},
+        (OtherIndex::type_path()): {"entries":{"5":1}}
+    }});
+    // Bevy uses a fixed hash map order that can differ from the JSON order.
+    let parsed = brp::parse_some::<brp::BrpSpawnEntityParams>(Some(params.clone()))
+        .map_err(|error| error.message)?;
+    let first = parsed
+        .components
+        .keys()
+        .next()
+        .ok_or("Missing first component")?;
+    params["components"][first]["entries"]["5"] = json!("invalid");
+    let expected =
+        brp::process_remote_spawn_entity_request(In(Some(params.clone())), app.world_mut());
+    assert!(
+        matches!(&expected, Err(error) if error.code == COMPONENT_ERROR
+        && error.message.contains(first) && error.message.contains("u32")),
+        "{expected:?}"
+    );
+    assert_eq!(
+        call(&mut app, brp::BRP_SPAWN_ENTITY_METHOD, params.clone())?,
+        expected
+    );
+    for (name, value) in params["components"]
+        .as_object_mut()
+        .ok_or("Missing batch")?
+    {
+        value["entries"]["5"] = if name == first {
+            json!(1)
+        } else {
+            json!("invalid")
+        };
+    }
+    assert_unhashable(
+        call(&mut app, brp::BRP_SPAWN_ENTITY_METHOD, params)?,
+        Id::type_path(),
+    );
+    Ok(())
+}
+
+#[test]
+fn an_invalid_map_value_preserves_bevys_error_before_the_key_check() -> Result<(), String> {
+    let mut app = app();
+    app.register_type::<Index>();
+    let entity = app.world_mut().spawn(Index::default()).id();
+    let params = json!({
+        "component": Index::type_path(),
+        "entity": entity,
+        "path": "entries",
+        "value": {"5":"invalid"}
+    });
+    let expected =
+        brp::process_remote_mutate_components_request(In(Some(params.clone())), app.world_mut());
+    assert!(
+        matches!(&expected, Err(error) if error.code == COMPONENT_ERROR && error.message.contains("u32")),
+        "{expected:?}"
+    );
+    assert_eq!(
+        call(&mut app, brp::BRP_MUTATE_COMPONENTS_METHOD, params)?,
+        expected
+    );
+    Ok(())
+}
+
+#[test]
+fn a_map_key_without_reflected_hash_returns_an_error_and_the_next_request_runs()
+-> Result<(), String> {
+    let mut app = app();
+    app.register_type::<Index>();
+    let entity = app.world_mut().spawn(Index::default()).id();
+    let method = brp::BRP_MUTATE_COMPONENTS_METHOD;
+    let request = |path: &str, value: Value| json!({"component":Index::type_path(),"entity":entity,"path":path,"value":value});
+    assert_unhashable(
+        call(&mut app, method, request("entries", json!({"5":1})))?,
+        Id::type_path(),
+    );
+    assert_unhashable(
+        call(
+            &mut app,
+            method,
+            request("entries", json!({"5":1,"6":"invalid"})),
+        )?,
+        Id::type_path(),
+    );
+    app.update();
+    assert_incomplete(
+        call(&mut app, method, request("positions", json!({"5":{}})))?,
+        Position::type_path(),
+    );
+    for value in [json!({"5":{"x":9}}), json!({"5":{}})] {
+        assert_eq!(
+            call(&mut app, method, request("positions", value))?,
+            Ok(Value::Null)
+        );
+    }
+    let index = app.world().get::<Index>(entity).ok_or("Missing index")?;
+    assert!(index.entries.is_empty());
+    assert!(matches!(index.positions.get(&5), Some(Position { x: 9 })));
     Ok(())
 }
 
@@ -209,6 +546,41 @@ fn component_mutation_requires_a_live_entity() -> Result<(), String> {
     Ok(())
 }
 
+#[derive(Resource, Reflect)]
+#[component(immutable)]
+struct ReadOnlyCount {
+    count: u32,
+}
+
+#[test]
+fn resource_mutation_preserves_missing_component_reflection_before_mutability() -> Result<(), String>
+{
+    let mut app = app();
+    app.register_type::<ReadOnlyCount>()
+        .insert_resource(ReadOnlyCount { count: 1 });
+    // Insert only the resource marker to simulate an incomplete custom registration.
+    app.world()
+        .resource::<AppTypeRegistry>()
+        .write()
+        .get_mut(TypeId::of::<ReadOnlyCount>())
+        .ok_or("Missing resource registration")?
+        .insert(ReflectResource);
+    let params = json!({"resource":ReadOnlyCount::type_path(),"path":"count","value":2});
+    let expected =
+        brp::process_remote_mutate_resources_request(In(Some(params.clone())), app.world_mut());
+    assert!(
+        matches!(&expected, Err(error) if error.code == COMPONENT_ERROR
+        && error.message.contains("isn't reflectable")),
+        "{expected:?}"
+    );
+    assert_eq!(
+        call(&mut app, brp::BRP_MUTATE_RESOURCE_METHOD, params)?,
+        expected
+    );
+    assert_eq!(app.world().resource::<ReadOnlyCount>().count, 1);
+    Ok(())
+}
+
 #[test]
 fn mutation_respects_immutable_components_and_resources() -> Result<(), String> {
     let mut app = app();
@@ -257,35 +629,6 @@ fn observe_requires_a_live_target() -> Result<(), String> {
 }
 
 #[test]
-fn render_world_rejects_incomplete_file_drops() -> Result<(), String> {
-    use bevy::app::SubApp;
-    use bevy::render::RenderApp;
-    use bevy::render::RenderScheduleOrder;
-
-    let mut app = App::new();
-    let mut render = SubApp::new();
-    render.init_resource::<RenderScheduleOrder>();
-    render.init_resource::<AppTypeRegistry>();
-    render.register_type::<FileDragAndDrop>();
-    app.insert_sub_app(RenderApp, render);
-    super::super::build_shared(&mut app);
-    let world = app.sub_app_mut(RenderApp).world_mut();
-    let Some(RemoteMethodSystemId::Instant(id)) = world
-        .resource::<RemoteMethods>()
-        .get(brp::BRP_WRITE_MESSAGE_METHOD)
-        .copied()
-    else {
-        return Err("Missing render message handler".into());
-    };
-    let name = FileDragAndDrop::type_path();
-    let result = world
-        .run_system_with(id, Some(json!({"message":name})))
-        .map_err(|error| error.to_string())?;
-    assert_incomplete(result, name);
-    Ok(())
-}
-
-#[test]
 fn extras_keeps_the_application_message_handler() -> Result<(), String> {
     let mut app = App::new();
     let method = brp::BRP_WRITE_MESSAGE_METHOD;
@@ -295,7 +638,7 @@ fn extras_keeps_the_application_message_handler() -> Result<(), String> {
                 Ok(Value::from(params))
             }),
     );
-    super::super::build_shared(&mut app);
+    install(app.world_mut());
     let params = json!({"message":FileDragAndDrop::type_path()});
     assert_eq!(call(&mut app, method, params.clone())?, Ok(params));
     Ok(())
@@ -371,6 +714,96 @@ fn component_deserialization_errors_precede_construction_errors() -> Result<(), 
             expected
         );
     }
+    Ok(())
+}
+
+#[derive(Reflect)]
+struct ModeRow {
+    modes: Vec<Mode>,
+}
+
+#[derive(Resource, Reflect)]
+#[reflect(Resource)]
+struct Switches {
+    modes: Vec<Mode>,
+    rows:  Vec<ModeRow>,
+}
+
+#[test]
+fn the_first_variant_error_stops_component_and_resource_mutation() -> Result<(), String> {
+    let mut app = app();
+    app.register_type::<Switches>().insert_resource(Switches {
+        modes: vec![Mode::Off],
+        rows:  vec![ModeRow {
+            modes: vec![Mode::Off],
+        }],
+    });
+    let entity = app
+        .world()
+        .resource_entity::<Switches>()
+        .ok_or("Missing switches")?;
+    let name = Switches::type_path();
+    for (path, value) in [
+        ("modes", json!([{"On":{}},{"On":{}}])),
+        ("rows", json!([{"modes":[{"On":{}}]},{}])),
+    ] {
+        let component = json!({"component":name,"entity":entity,"path":path,"value":value});
+        let expected = brp::process_remote_mutate_components_request(
+            In(Some(component.clone())),
+            app.world_mut(),
+        );
+        assert!(
+            matches!(&expected, Err(error) if error.code == COMPONENT_ERROR && error.message.contains("level")),
+            "{expected:?}"
+        );
+        assert_eq!(
+            call(&mut app, brp::BRP_MUTATE_COMPONENTS_METHOD, component)?,
+            expected
+        );
+
+        let resource = json!({"resource":name,"path":path,"value":value});
+        let expected = brp::process_remote_mutate_resources_request(
+            In(Some(resource.clone())),
+            app.world_mut(),
+        );
+        assert!(
+            matches!(&expected, Err(error) if error.code == RESOURCE_ERROR && error.message.contains("level")),
+            "{expected:?}"
+        );
+        assert_eq!(
+            call(&mut app, brp::BRP_MUTATE_RESOURCE_METHOD, resource)?,
+            expected
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_valid_variant_switch_still_checks_later_insertions() -> Result<(), String> {
+    let mut app = app();
+    app.register_type::<Switches>().insert_resource(Switches {
+        modes: vec![Mode::Off],
+        rows:  Vec::new(),
+    });
+    let method = brp::BRP_MUTATE_RESOURCE_METHOD;
+    let request =
+        |value: Value| json!({"resource":Switches::type_path(),"path":"modes","value":value});
+    for first in [json!({"On":{"level":4}}), json!({"Automatic":{}})] {
+        let params = request(json!([first, {"On":{}}]));
+        assert_incomplete(call(&mut app, method, params)?, Mode::type_path());
+        assert!(matches!(
+            app.world().resource::<Switches>().modes.as_slice(),
+            [Mode::Off]
+        ));
+    }
+    assert_eq!(
+        call(&mut app, method, request(json!([{"Automatic":{}}])))?,
+        Ok(Value::Null)
+    );
+    assert!(matches!(
+        app.world().resource::<Switches>().modes.as_slice(),
+        [Mode::Automatic { level: 0 }]
+    ));
     Ok(())
 }
 
@@ -527,12 +960,44 @@ fn set_elements_use_reflected_defaults_and_require_self_equality() -> Result<(),
     let mut params = json!({"resource":Groups::type_path(), "path":"defaults", "value":[{}]});
     assert_eq!(call(&mut app, method, params.clone())?, Ok(Value::Null));
     params["value"] = json!([{"index":1}]);
-    assert_incomplete(call(&mut app, method, params)?, DefaultTag::type_path());
+    assert_unhashable(call(&mut app, method, params)?, DefaultTag::type_path());
     assert!(
         app.world()
             .resource::<Groups>()
             .defaults
             .contains(&DefaultTag { index: 0 })
+    );
+    Ok(())
+}
+
+#[test]
+fn a_later_parse_error_keeps_the_first_set_error_and_the_next_request_runs() -> Result<(), String> {
+    let mut app = app();
+    app.register_type::<Groups>().init_resource::<Groups>();
+    let method = brp::BRP_MUTATE_RESOURCE_METHOD;
+    let request = |path: &str, value: Value| json!({"resource":Groups::type_path(), "path":path, "value":value});
+    assert_incomplete(
+        call(&mut app, method, request("tags", json!([{}, {"indx":7}])))?,
+        Tag::type_path(),
+    );
+    assert_unhashable(
+        call(
+            &mut app,
+            method,
+            request("defaults", json!([{"index":1}, {"indx":7}])),
+        )?,
+        DefaultTag::type_path(),
+    );
+    app.update();
+    assert_eq!(
+        call(&mut app, method, request("tags", json!([{"index":7}])))?,
+        Ok(Value::Null)
+    );
+    assert!(
+        app.world()
+            .resource::<Groups>()
+            .tags
+            .contains(&Tag { index: 7 })
     );
     Ok(())
 }
@@ -571,7 +1036,7 @@ fn installing_a_guard_keeps_the_builtin_handler_for_its_alias() -> Result<(), St
     app.world_mut()
         .resource_mut::<RemoteMethods>()
         .insert(alias, RemoteMethodSystemId::Instant(original));
-    super::super::build_shared(&mut app);
+    install(app.world_mut());
     let methods = app.world().resource::<RemoteMethods>();
     assert!(
         matches!(methods.get(name), Some(RemoteMethodSystemId::Instant(id)) if *id != original)
@@ -826,8 +1291,9 @@ fn a_registered_set_deserializer_accepts_tuples() -> Result<(), String> {
     Ok(())
 }
 
-mod comparison {
+mod map_conversion {
     use std::any::Any;
+    use std::collections::BTreeMap;
     use std::sync::LazyLock;
 
     use bevy::reflect::ApplyError;
@@ -841,8 +1307,8 @@ mod comparison {
 
     use super::*;
 
-    // The derive macro always returns Some for custom equality. This type also needs None.
-    #[derive(Clone, Copy, Deserialize, Eq, Hash, PartialEq, TypePath)]
+    // This key supports FromReflect but uses the default fallible opaque conversion.
+    #[derive(Clone, Copy, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, TypePath)]
     struct Key(u32);
 
     impl Typed for Key {
@@ -870,11 +1336,7 @@ mod comparison {
     impl PartialReflect for Key {
         fn reflect_partial_eq(&self, other: &dyn PartialReflect) -> Option<bool> {
             let other = other.try_downcast_ref::<Self>()?;
-            if self.0 == 2 && other.0 == 1 {
-                None
-            } else {
-                Some(self == other)
-            }
+            Some(self == other)
         }
         fn reflect_hash(&self) -> Option<u64> { Some(u64::from(self.0)) }
         fn get_represented_type_info(&self) -> Option<&'static TypeInfo> { Some(Self::type_info()) }
@@ -911,23 +1373,200 @@ mod comparison {
         }
     }
 
-    #[derive(Event, Reflect)]
-    #[reflect(Event)]
-    struct Keys {
-        values: HashSet<Key>,
+    #[derive(Reflect)]
+    struct Row {
+        entries: BTreeMap<Key, u32>,
+    }
+
+    #[derive(Reflect, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
+    #[reflect(Hash, PartialEq, Deserialize)]
+    struct Id(u32);
+
+    #[derive(Reflect)]
+    struct OrderedMaps {
+        first:  HashMap<Key, u32>,
+        second: BTreeMap<Key, u32>,
+        third:  BTreeMap<Id, u32>,
+    }
+
+    #[derive(Resource, Reflect, Default)]
+    #[reflect(Resource)]
+    struct Maps {
+        ordered: Vec<OrderedMaps>,
+        rows:    Vec<Row>,
+        ids:     Vec<BTreeMap<Id, u32>>,
+        numbers: Vec<BTreeMap<u32, u32>>,
+        hashed:  Vec<HashMap<Id, u32>>,
+    }
+
+    fn fixture() -> App {
+        let mut app = app();
+        app.register_type::<Maps>()
+            .register_type_data::<HashMap<Key, u32>, ReflectDeserialize>()
+            .register_type_data::<BTreeMap<Key, u32>, ReflectDeserialize>()
+            .register_type_data::<BTreeMap<Id, u32>, ReflectDeserialize>()
+            .register_type_data::<HashMap<Id, u32>, ReflectDeserialize>()
+            .init_resource::<Maps>();
+        app
+    }
+
+    fn request(path: &str, value: Value) -> Value {
+        json!({"resource":Maps::type_path(),"path":path,"value":value})
     }
 
     #[test]
-    fn an_incomparable_incoming_element_returns_an_error_and_the_next_request_runs()
-    -> Result<(), String> {
-        let mut app = app();
-        app.register_type::<Keys>();
-        let method = brp::BRP_TRIGGER_EVENT_METHOD;
-        let request =
-            |values: [u32; 2]| json!({"event": Keys::type_path(), "value":{"values":values}});
-        assert_incomplete(call(&mut app, method, request([1, 2]))?, Key::type_path());
-        app.update();
-        assert_eq!(call(&mut app, method, request([2, 1]))?, Ok(Value::Null));
+    fn key_conversion_error_precedes_an_incomplete_row() -> Result<(), String> {
+        let mut app = fixture();
+        let params = request("rows", json!([{"entries":{"5":1}},{}]));
+        let expected =
+            brp::process_remote_mutate_resources_request(In(Some(params.clone())), app.world_mut());
+        assert!(
+            matches!(&expected, Err(error) if error.code == RESOURCE_ERROR && error.message.contains("Key")),
+            "{expected:?}"
+        );
+        assert_eq!(
+            call(&mut app, brp::BRP_MUTATE_RESOURCE_METHOD, params)?,
+            expected
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_dynamic_tuple_struct_key_cannot_enter_a_map() -> Result<(), String> {
+        let mut app = fixture();
+        let params = request("ids", json!([{"5":1}]));
+        assert_unhashable(
+            call(&mut app, brp::BRP_MUTATE_RESOURCE_METHOD, params)?,
+            Id::type_path(),
+        );
+        assert!(app.world().resource::<Maps>().ids.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn numeric_tree_keys_and_concrete_hash_keys_convert() -> Result<(), String> {
+        let mut app = fixture();
+        for path in ["numbers", "hashed"] {
+            let params = request(path, json!([{"5":1}]));
+            assert_eq!(
+                call(&mut app, brp::BRP_MUTATE_RESOURCE_METHOD, params)?,
+                Ok(Value::Null)
+            );
+        }
+        let maps = app.world().resource::<Maps>();
+        assert_eq!(maps.numbers[0].get(&5), Some(&1));
+        assert_eq!(maps.hashed[0].get(&Id(5)), Some(&1));
+        Ok(())
+    }
+
+    #[test]
+    fn an_unregistered_key_constructor_does_not_hide_a_later_unhashable_key() -> Result<(), String>
+    {
+        let mut app = fixture();
+        let method = brp::BRP_MUTATE_RESOURCE_METHOD;
+        let params = request(
+            "ordered",
+            json!([{"first":{"1":2},"second":{},"third":{"3":4}}]),
+        );
+        assert_unhashable(call(&mut app, method, params)?, Id::type_path());
+        assert!(app.world().resource::<Maps>().ordered.is_empty());
+        let valid = request("ordered", json!([{"first":{"1":2},"second":{},"third":{}}]));
+        assert_eq!(call(&mut app, method, valid)?, Ok(Value::Null));
+        assert_eq!(
+            app.world().resource::<Maps>().ordered[0].first.get(&Key(1)),
+            Some(&2)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn an_unregistered_key_constructor_preserves_a_later_bevy_error() -> Result<(), String> {
+        let mut app = fixture();
+        let params = request(
+            "ordered",
+            json!([{"first":{"1":2},"second":{"3":4},"third":{}},{}]),
+        );
+        let expected =
+            brp::process_remote_mutate_resources_request(In(Some(params.clone())), app.world_mut());
+        assert!(
+            matches!(&expected, Err(error) if error.code == RESOURCE_ERROR && error.message.contains("Key")),
+            "{expected:?}"
+        );
+        assert_eq!(
+            call(&mut app, brp::BRP_MUTATE_RESOURCE_METHOD, params)?,
+            expected
+        );
+        Ok(())
+    }
+
+    #[derive(Reflect)]
+    enum Group {
+        Entries(Vec<BTreeMap<Id, u32>>),
+    }
+
+    #[derive(Event, Reflect)]
+    #[reflect(Event, FromWorld, from_reflect = false)]
+    struct LoadMaps {
+        ids:     Vec<BTreeMap<Id, u32>>,
+        group:   Group,
+        rows:    Vec<Row>,
+        numbers: Vec<BTreeMap<u32, u32>>,
+    }
+
+    impl FromWorld for LoadMaps {
+        fn from_world(_: &mut World) -> Self {
+            Self {
+                ids:     Vec::new(),
+                group:   Group::Entries(Vec::new()),
+                rows:    Vec::new(),
+                numbers: Vec::new(),
+            }
+        }
+    }
+
+    fn load(app: &mut App, value: Value) -> Result<BrpResult, String> {
+        let params = json!({"event":LoadMaps::type_path(),"value":value});
+        call(app, brp::BRP_TRIGGER_EVENT_METHOD, params)
+    }
+
+    #[test]
+    fn world_construction_rejects_a_key_that_loses_its_hash() -> Result<(), String> {
+        let mut app = fixture();
+        app.register_type::<LoadMaps>();
+        assert_unhashable(load(&mut app, json!({"ids":[{"5":1}]}))?, Id::type_path());
+        Ok(())
+    }
+
+    #[test]
+    fn world_construction_checks_lists_inside_enum_fields() -> Result<(), String> {
+        let mut app = fixture();
+        app.register_type::<LoadMaps>();
+        assert_unhashable(
+            load(&mut app, json!({"group":{"Entries":[{"5":1}]}}))?,
+            Id::type_path(),
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn world_construction_accepts_valid_collections_after_a_conversion_error() -> Result<(), String>
+    {
+        let mut app = fixture();
+        app.register_type::<LoadMaps>().init_resource::<Sequence>();
+        app.add_observer(|event: On<LoadMaps>, mut received: ResMut<Sequence>| {
+            if let Some(number) = event.numbers.first().and_then(|map| map.get(&5)) {
+                received.0 += *number;
+            }
+        });
+        assert_incomplete(
+            load(&mut app, json!({"rows":[{"entries":{"5":1}}]}))?,
+            LoadMaps::type_path(),
+        );
+        assert_eq!(
+            load(&mut app, json!({"numbers":[{"5":7}]}))?,
+            Ok(Value::Null)
+        );
+        assert_eq!(app.world().resource::<Sequence>().0, 7);
         Ok(())
     }
 }

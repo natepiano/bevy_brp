@@ -7,17 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- The guard predicts how Bevy collections and derived types apply changes.
+  If it cannot predict custom `FromReflect`, map conversions or enum switches,
+  a later refusal can replace an earlier error or a panic can remain.
+- The guard tests enum changes on a copy. Field default functions can run more than once.
+  Extra calls can change external state and the resulting field values.
+- Some requests that succeeded before can now return an error.
+  If only `FromWorld` can construct a type, supply complete list elements, map values and enum variants during construction.
+  This rule applies to `world.spawn_entity`, `world.insert_components`, `world.insert_resources`, `world.write_message` and `world.trigger_event`.
+  Mutation methods can still update existing entries with partial values.
+
 ### Fixed
 - Extras checks selected preconditions for Bevy's built-in remote methods.
-  It checks constructors, reflection data, target existence, mutability and set elements.
-  - Bevy can still panic when it hashes map keys or converts nested sets to dynamic values.
+  It checks constructors, reflection data, target existence, mutability, set elements and map keys.
+  - Bevy can still panic when it converts nested sets to dynamic values.
     Bevy can convert nested sets when it extends a list, inserts a map value or adds a set element.
+  - A hand-written `PartialReflect` can return no result when it compares two elements of the
+    same type. Bevy can panic when it compares those elements in a set.
   - If a component has a custom read accessor and no world registration, Bevy cannot supply
     mutability data. Extras cannot check immutability in this case.
   - The guards do not check work inside a registered deserializer.
-  - If only `FromWorld` can construct a type, supply complete list elements and map values
-    during mutation.
-  - If only `FromWorld` can construct an enum, supply every field of the requested variant.
   - If an alias starts a watch, use that alias to read buffered events after the target disappears.
 
 ## [0.24.1] - 2026-12-19

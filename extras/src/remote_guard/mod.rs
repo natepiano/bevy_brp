@@ -18,13 +18,15 @@ use bevy::reflect::ReflectRef;
 use bevy::reflect::TypeData;
 use bevy::reflect::TypeRegistration;
 use bevy::reflect::TypeRegistry;
+use bevy::reflect::map::DynamicMap;
+use bevy::reflect::map::Map;
 use bevy::reflect::structs::DynamicStruct;
 use bevy_remote::BrpError;
 use bevy_remote::BrpResult;
 use bevy_remote::RemoteMethodSystemId;
 use bevy_remote::RemoteMethods;
 use bevy_remote::builtin_methods as brp;
-use brp::BrpObserveParams;
+use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use self::sets::Payload;
@@ -41,157 +43,189 @@ pub(super) fn install(world: &mut World) {
     if !world.contains_resource::<RemoteMethods>() {
         return;
     }
-    guard(
+    instant(
         world,
         brp::BRP_WRITE_MESSAGE_METHOD,
         brp::process_remote_write_message_request,
-        write_message,
+        |input, world| {
+            check_payload::<ReflectMessage, brp::BrpWriteMessageParams>(world, input, |request| {
+                (request.message, request.value)
+            })
+        },
     );
-    guard(
+    instant(
         world,
         brp::BRP_TRIGGER_EVENT_METHOD,
         brp::process_remote_trigger_event_request,
-        trigger_event,
+        |input, world| {
+            check_payload::<ReflectEvent, brp::BrpTriggerEventParams>(world, input, |request| {
+                (request.event, request.value)
+            })
+        },
     );
-    guard(
+    instant(
         world,
         brp::BRP_SPAWN_ENTITY_METHOD,
         brp::process_remote_spawn_entity_request,
         spawn_entity,
     );
-    guard(
+    instant(
         world,
         brp::BRP_INSERT_COMPONENTS_METHOD,
         brp::process_remote_insert_components_request,
         insert_components,
     );
-    guard(
+    instant(
         world,
         brp::BRP_INSERT_RESOURCE_METHOD,
         brp::process_remote_insert_resources_request,
-        insert_resource,
+        insert_resources,
     );
-    guard(
+    instant(
         world,
         brp::BRP_MUTATE_COMPONENTS_METHOD,
         brp::process_remote_mutate_components_request,
-        mutate_component,
+        mutate_components,
     );
-    guard(
+    instant(
         world,
         brp::BRP_MUTATE_RESOURCE_METHOD,
         brp::process_remote_mutate_resources_request,
-        mutate_resource,
+        mutate_resources,
     );
-    guard(
+    instant(
         world,
         brp::BRP_REPARENT_ENTITIES_METHOD,
         brp::process_remote_reparent_entities_request,
         reparent_entities,
     );
-    let name = brp::BRP_OBSERVE_METHOD;
-    if let Some(method) = world.resource::<RemoteMethods>().get(name).copied() {
-        let RemoteMethodSystemId::Watching(original) = method else {
-            warn!("Keep the application's custom handler for {name}");
-            return;
-        };
-        if !is_builtin(
-            world,
-            original,
-            name,
-            brp::process_remote_observe_watching_request,
-        ) {
-            return;
-        }
-        let id = world.register_system(
-            move |input: In<Option<Value>>,
-                  world: &mut World,
-                  watches: Local<HashSet<(String, Entity)>>| {
-                observe(input, world, watches, original)
-            },
-        );
-        world
-            .resource_mut::<RemoteMethods>()
-            .insert(name, RemoteMethodSystemId::Watching(id));
-    }
+    guard(
+        world,
+        brp::BRP_OBSERVE_METHOD,
+        brp::process_remote_observe_watching_request,
+        |method| match method {
+            RemoteMethodSystemId::Watching(id) => MethodKind::Matching(id),
+            RemoteMethodSystemId::Instant(_) => MethodKind::Different,
+        },
+        |world, original| {
+            RemoteMethodSystemId::Watching(world.register_system(
+                move |input: In<Option<Value>>,
+                      world: &mut World,
+                      watches: Local<HashSet<(String, Entity)>>| {
+                    observe(input, world, watches, original)
+                },
+            ))
+        },
+    );
+}
+
+type HandlerId<O> = SystemId<In<Option<Value>>, O>;
+
+enum MethodKind<O: 'static> {
+    Matching(HandlerId<O>),
+    Different,
+}
+
+enum Handler {
+    Builtin,
+    Custom,
+    Unreadable,
 }
 
 // Bevy exposes the system type only after removal. Use a temporary entity to preserve the ID.
-fn is_builtin<O: 'static, M>(
+fn identify<O: 'static, M>(
     world: &mut World,
-    id: SystemId<In<Option<Value>>, O>,
-    name: &str,
+    id: HandlerId<O>,
     builtin: impl IntoSystem<In<Option<Value>>, O, M>,
-) -> bool {
+) -> Handler {
     let Ok(mut entity) = world.get_entity_mut(id.entity()) else {
-        return false;
+        return Handler::Unreadable;
     };
     let Some(registered) = entity.take::<RegisteredSystem<In<Option<Value>>, O>>() else {
-        return false;
+        return Handler::Unreadable;
     };
-    let temporary = SystemId::<In<Option<Value>>, O>::from_entity(world.spawn(registered).id());
+    let temporary = HandlerId::<O>::from_entity(world.spawn(registered).id());
     let Ok(removed) = world.unregister_system(temporary) else {
-        return false;
+        return Handler::Unreadable;
     };
     let original = removed.system();
-    let matches = original.system_type() == builtin.system_type_id();
+    let kind = if original.system_type() == builtin.system_type_id() {
+        Handler::Builtin
+    } else {
+        Handler::Custom
+    };
     // Plugin::build runs before handlers run, so resetting the initialization flag is safe.
     world
         .entity_mut(id.entity())
         .insert(RegisteredSystem::new(original));
-    if !matches {
-        warn!("Keep the application's custom handler for {name}");
-    }
-    matches
+    kind
 }
 
-fn guard<M>(
+fn guard<O: 'static, M>(
+    world: &mut World,
+    name: &str,
+    builtin: impl IntoSystem<In<Option<Value>>, O, M>,
+    extract: impl FnOnce(RemoteMethodSystemId) -> MethodKind<O>,
+    wrap: impl FnOnce(&mut World, HandlerId<O>) -> RemoteMethodSystemId,
+) {
+    let Some(method) = world.resource::<RemoteMethods>().get(name).copied() else {
+        return;
+    };
+    if let MethodKind::Matching(original) = extract(method) {
+        match identify(world, original, builtin) {
+            Handler::Builtin => {
+                let guarded = wrap(world, original);
+                world.resource_mut::<RemoteMethods>().insert(name, guarded);
+                return;
+            },
+            Handler::Unreadable => {
+                warn!("Cannot inspect the handler for {name}");
+                return;
+            },
+            Handler::Custom => {},
+        }
+    }
+    warn!("Keep the application's custom handler for {name}");
+}
+
+fn instant<M>(
     world: &mut World,
     name: &str,
     builtin: impl IntoSystem<In<Option<Value>>, BrpResult, M>,
-    check: fn(Option<Value>, &mut World) -> BrpResult<()>,
+    check: fn(Option<Value>, &World) -> BrpResult<()>,
 ) {
-    if let Some(method) = world.resource::<RemoteMethods>().get(name).copied() {
-        let RemoteMethodSystemId::Instant(original) = method else {
-            warn!("Keep the application's custom handler for {name}");
-            return;
-        };
-        if !is_builtin(world, original, name, builtin) {
-            return;
-        }
-        let id = world.register_system(
-            move |In(params): In<Option<Value>>, world: &mut World| -> BrpResult {
-                check(params.clone(), world)?;
-                world
-                    .run_system_with(original, params)
-                    .map_err(BrpError::internal)?
-            },
-        );
-        world
-            .resource_mut::<RemoteMethods>()
-            .insert(name, RemoteMethodSystemId::Instant(id));
-    }
+    guard(
+        world,
+        name,
+        builtin,
+        |method| match method {
+            RemoteMethodSystemId::Instant(id) => MethodKind::Matching(id),
+            RemoteMethodSystemId::Watching(_) => MethodKind::Different,
+        },
+        |world, original| {
+            RemoteMethodSystemId::Instant(world.register_system(
+                move |In(params): In<Option<Value>>, world: &mut World| -> BrpResult {
+                    check(params.clone(), world)?;
+                    world
+                        .run_system_with(original, params)
+                        .map_err(BrpError::internal)?
+                },
+            ))
+        },
+    );
 }
 
-fn write_message(input: Option<Value>, world: &mut World) -> BrpResult<()> {
-    let Ok(request) = brp::parse_some::<brp::BrpWriteMessageParams>(input) else {
+fn check_payload<T: TypeData, P: DeserializeOwned>(
+    world: &World,
+    input: Option<Value>,
+    parts: impl FnOnce(P) -> (String, Option<Value>),
+) -> BrpResult<()> {
+    let Ok(request) = brp::parse_some(input) else {
         return Ok(());
     };
-    check_payload::<ReflectMessage>(world, &request.message, request.value)?;
-    Ok(())
-}
-
-fn trigger_event(input: Option<Value>, world: &mut World) -> BrpResult<()> {
-    let Ok(request) = brp::parse_some::<brp::BrpTriggerEventParams>(input) else {
-        return Ok(());
-    };
-    check_payload::<ReflectEvent>(world, &request.event, request.value)?;
-    Ok(())
-}
-
-fn check_payload<T: TypeData>(world: &World, name: &str, value: Option<Value>) -> BrpResult<()> {
+    let (name, value) = parts(request);
     let registry = world.resource::<AppTypeRegistry>().read();
-    let Some(registration) = registry.get_with_type_path(name) else {
+    let Some(registration) = registry.get_with_type_path(&name) else {
         return Ok(());
     };
     if registration.data::<T>().is_none() {
@@ -231,70 +265,94 @@ fn check_construction(
     } else if registration.data::<ReflectFromWorld>().is_some()
         && matches_type(registration.type_info(), payload, Fields::Patch)
     {
-        // Only the original handler can run a constructor with world access.
-        return Ok(());
+        return match check_collections(registry, None, payload)? {
+            ApplyCheck::BevyFails => Err(incomplete(name)),
+            ApplyCheck::Valid | ApplyCheck::Unresolved => Ok(()),
+        };
+    } else if matches_type(registration.type_info(), payload, Fields::Complete) {
+        return Err(brp_request::invalid_params(format!(
+            "{name} needs a working FromReflect, ReflectDefault or ReflectFromWorld constructor"
+        )));
     } else {
         return Err(incomplete(name));
     };
-    check_collections(registry, value.as_partial_reflect(), payload)?;
-    value.try_apply(payload).map_err(|error| {
-        brp_request::invalid_params(format!("{name} needs a complete `value`: {error}"))
-    })
+    match check_collections(registry, Some(value.as_partial_reflect()), payload)? {
+        ApplyCheck::BevyFails => Err(incomplete(name)),
+        // Even for unresolved steps, try_apply catches errors that make Bevy's apply panic.
+        // It can panic only where Bevy would also panic.
+        ApplyCheck::Valid | ApplyCheck::Unresolved => {
+            value.try_apply(payload).map_err(|_| incomplete(name))
+        },
+    }
 }
 
 fn incomplete(name: &str) -> BrpError {
     brp_request::invalid_params(format!("{name} needs a complete `value`"))
 }
 
-fn spawn_entity(input: Option<Value>, world: &mut World) -> BrpResult<()> {
+fn spawn_entity(input: Option<Value>, world: &World) -> BrpResult<()> {
     let Ok(request) = brp::parse_some::<brp::BrpSpawnEntityParams>(input) else {
         return Ok(());
     };
-    check_components(world, request.components, true)?;
-    Ok(())
+    check_batch(world, request.components, Target::Spawn)
 }
 
-fn insert_components(input: Option<Value>, world: &mut World) -> BrpResult<()> {
+fn insert_components(input: Option<Value>, world: &World) -> BrpResult<()> {
     let Ok(request) = brp::parse_some::<brp::BrpInsertComponentsParams>(input) else {
         return Ok(());
     };
-    check_components(
-        world,
-        request.components,
-        world.get_entity(request.entity).is_ok(),
-    )?;
-    Ok(())
+    check_batch(world, request.components, Target::Entity(request.entity))
 }
 
-fn check_components(
+fn insert_resources(input: Option<Value>, world: &World) -> BrpResult<()> {
+    let Ok(request) = brp::parse_some::<brp::BrpInsertResourcesParams>(input) else {
+        return Ok(());
+    };
+    check_batch(world, [(request.resource, request.value)], Target::Resource)
+}
+
+enum Target {
+    Spawn,
+    Entity(Entity),
+    Resource,
+}
+
+fn check_batch(
     world: &World,
     components: impl IntoIterator<Item = (String, Value)>,
-    can_insert: bool,
+    target: Target,
 ) -> BrpResult<()> {
     let registry = world.resource::<AppTypeRegistry>().read();
     // Bevy deserializes the entire batch before it constructs any component.
     let mut batch = Vec::new();
-    let mut parse_failed = false;
     for (name, value) in components {
         let Some(registration) = registry.get_with_type_path(&name) else {
-            parse_failed = true;
-            continue;
+            return Ok(());
         };
         match sets::deserialize(registration, &registry, &value) {
             Payload::Validated(payload) => batch.push((registration, payload)),
-            Payload::BevyError => parse_failed = true,
+            Payload::BevyError => return Ok(()),
             Payload::Rejected(error) => return Err(error),
         }
     }
-    if parse_failed || !can_insert {
+    if matches!(target, Target::Entity(entity) if world.get_entity(entity).is_err()) {
         return Ok(());
     }
     for (registration, payload) in batch {
+        if matches!(target, Target::Resource)
+            && world.components().get_id(registration.type_id()).is_none()
+        {
+            return Ok(());
+        }
         if registration.data::<ReflectComponent>().is_none()
             && registration.data::<ReflectBundle>().is_none()
         {
+            let role = match target {
+                Target::Resource => "resource",
+                Target::Spawn | Target::Entity(_) => "component or bundle",
+            };
             return Err(brp_request::invalid_params(format!(
-                "{} needs component or bundle reflection",
+                "{} needs {role} reflection",
                 registration.type_info().type_path()
             )));
         }
@@ -304,25 +362,11 @@ fn check_components(
     Ok(())
 }
 
-fn insert_resource(input: Option<Value>, world: &mut World) -> BrpResult<()> {
-    let Ok(request) = brp::parse_some::<brp::BrpInsertResourcesParams>(input) else {
-        return Ok(());
-    };
-    let registered = world
-        .resource::<AppTypeRegistry>()
-        .read()
-        .get_with_type_path(&request.resource)
-        .is_some_and(|ty| world.components().get_id(ty.type_id()).is_some());
-    check_components(world, [(request.resource, request.value)], registered)?;
-    Ok(())
-}
-
-fn mutate_component(input: Option<Value>, world: &mut World) -> BrpResult<()> {
+fn mutate_components(input: Option<Value>, world: &World) -> BrpResult<()> {
     let Ok(request) = brp::parse_some::<brp::BrpMutateComponentsParams>(input) else {
         return Ok(());
     };
-    let registry = world.resource::<AppTypeRegistry>().clone();
-    let registry = registry.read();
+    let registry = world.resource::<AppTypeRegistry>().read();
     if let Some(registration) = registry.get_with_type_path(&request.component)
         && let Some(component) = registration.data::<ReflectComponent>()
     {
@@ -353,33 +397,30 @@ fn mutate_component(input: Option<Value>, world: &mut World) -> BrpResult<()> {
     Ok(())
 }
 
-fn mutate_resource(input: Option<Value>, world: &mut World) -> BrpResult<()> {
+fn mutate_resources(input: Option<Value>, world: &World) -> BrpResult<()> {
     let Ok(request) = brp::parse_some::<brp::BrpMutateResourcesParams>(input) else {
         return Ok(());
     };
+    let registry = world.resource::<AppTypeRegistry>().read();
+    if let Some(registration) = registry.get_with_type_path(&request.resource)
+        && registration.data::<ReflectResource>().is_some()
+        && let Some(component) = registration.data::<ReflectComponent>()
+        && let Some(id) = world.components().get_id(registration.type_id())
+        && let Some(entity) = world.resource_entities().get(id)
     {
-        let types = world.resource::<AppTypeRegistry>().clone();
-        let registry = types.read();
-        if let Some(registration) = registry.get_with_type_path(&request.resource)
-            && registration.data::<ReflectResource>().is_some()
-            && let Some(id) = world.components().get_id(registration.type_id())
-            && let Some(entity) = world.resource_entities().get(id)
-        {
-            check_entity(world, entity)?;
-            if let Some(descriptor) = world.components().get_descriptor(id) {
-                check_mutable(&descriptor, &request.resource)?;
-            }
-            if let Some(component) = registration.data::<ReflectComponent>() {
-                check_mutation(
-                    &registry,
-                    component,
-                    world.entity(entity),
-                    &request.path,
-                    &request.value,
-                )?;
-            }
+        check_entity(world, entity)?;
+        if let Some(descriptor) = world.components().get_descriptor(id) {
+            check_mutable(&descriptor, &request.resource)?;
         }
+        check_mutation(
+            &registry,
+            component,
+            world.entity(entity),
+            &request.path,
+            &request.value,
+        )?;
     }
+    drop(registry);
     Ok(())
 }
 
@@ -397,7 +438,7 @@ fn check_entity(world: &World, entity: Entity) -> BrpResult<()> {
         .map_err(|_| BrpError::entity_not_found(entity))
 }
 
-fn reparent_entities(input: Option<Value>, world: &mut World) -> BrpResult<()> {
+fn reparent_entities(input: Option<Value>, world: &World) -> BrpResult<()> {
     let Ok(request) = brp::parse_some::<brp::BrpReparentEntitiesParams>(input) else {
         return Ok(());
     };
@@ -420,16 +461,14 @@ fn observe(
     mut watches: Local<HashSet<(String, Entity)>>,
     original: SystemId<In<Option<Value>>, BrpResult<Option<Value>>>,
 ) -> BrpResult<Option<Value>> {
-    let Ok(BrpObserveParams {
-        event,
-        entity: Some(target),
-    }) = brp::parse_some(input.0.clone())
+    let Some(key) = brp::parse_some::<brp::BrpObserveParams>(input.0.clone())
+        .ok()
+        .and_then(|request| request.entity.map(|target| (request.event, target)))
     else {
         return world
             .run_system_with(original, input.0)
             .map_err(BrpError::internal)?;
     };
-    let key = (event, target);
     if !watches.contains(&key)
         && world
             .resource::<AppTypeRegistry>()
@@ -437,7 +476,7 @@ fn observe(
             .get_with_type_path(&key.0)
             .is_some_and(|registration| registration.data::<ReflectEvent>().is_some())
     {
-        check_entity(world, target)?;
+        check_entity(world, key.1)?;
     }
     let result = world
         .run_system_with(original, input.0)
@@ -458,7 +497,10 @@ fn check_mutation(
         && let Some(ty) = registry.get_with_type_path(field.reflect_type_path())
     {
         match sets::deserialize(ty, registry, value) {
-            Payload::Validated(payload) => check_collections(registry, field, payload.as_ref()),
+            Payload::Validated(payload) => {
+                // The original handler reports ordinary errors from fallible application.
+                check_collections(registry, Some(field), payload.as_ref()).map(|_| ())
+            },
             Payload::BevyError => Ok(()),
             Payload::Rejected(error) => Err(error),
         }
@@ -483,75 +525,283 @@ fn check_element(registry: &TypeRegistry, element: &dyn PartialReflect) -> BrpRe
     }
 }
 
-// Existing fields accept partial updates. Only new elements need complete values.
-fn check_collections(
+enum ApplyCheck {
+    Valid,
+    BevyFails,
+    Unresolved,
+}
+
+// A generated variant switch constructs the new fields, including their declared defaults.
+// Use the concrete implementation on a copy. A dynamic enum has different switch rules.
+fn variant_change(
     registry: &TypeRegistry,
     current: &dyn PartialReflect,
     patch: &dyn PartialReflect,
-) -> BrpResult<()> {
-    let check =
-        |old: &dyn PartialReflect, new: &dyn PartialReflect| check_collections(registry, old, new);
-    match (current.reflect_ref(), patch.reflect_ref()) {
-        (ReflectRef::List(old), ReflectRef::List(new)) => {
-            for (index, value) in new.iter().enumerate() {
-                if let Some(item) = old.get(index) {
-                    check(item, value)?;
+) -> ApplyCheck {
+    if current.is_dynamic() {
+        return ApplyCheck::Unresolved;
+    }
+    let copy = current.reflect_clone().ok().or_else(|| {
+        let info = current.get_represented_type_info()?;
+        registry
+            .get_type_data::<ReflectFromReflect>(info.type_id())?
+            .from_reflect(current)
+    });
+    let Some(mut copy) = copy else {
+        return ApplyCheck::Unresolved;
+    };
+    if copy.try_apply(patch).is_err() {
+        ApplyCheck::BevyFails
+    } else {
+        ApplyCheck::Valid
+    }
+}
+
+// Dynamic lists, arrays and enums need a hash and self-equality on every converted leaf.
+// Keep the leaves until the value converts. Bevy checks the key only at insertion.
+enum KeyCheck {
+    Ignore,
+    Unsupported,
+    Leaves(Vec<Box<dyn PartialReflect>>),
+}
+
+impl KeyCheck {
+    fn check(self, key: &dyn PartialReflect) -> BrpResult<()> {
+        let valid = match self {
+            Self::Ignore => true,
+            Self::Unsupported => false,
+            Self::Leaves(leaves) => leaves.iter().all(|leaf| comparable(leaf.as_ref())),
+        };
+        if valid {
+            Ok(())
+        } else {
+            Err(unhashable(key.reflect_type_path()))
+        }
+    }
+}
+
+fn comparable(key: &dyn PartialReflect) -> bool {
+    key.reflect_partial_eq(key) == Some(true) && key.reflect_hash().is_some()
+}
+
+fn unhashable(name: &str) -> BrpError {
+    brp_request::invalid_params(format!("{name} cannot be hashed or compared"))
+}
+
+enum MapKeys {
+    Dynamic,
+    Concrete,
+}
+
+fn map_conversion(registry: &TypeRegistry, map: &dyn Map) -> BrpResult<ApplyCheck> {
+    let keys = match map.reflect_type_path().split('<').next() {
+        Some("alloc::collections::BTreeMap") => MapKeys::Dynamic,
+        Some(
+            "std::collections::HashMap"
+            | "bevy_platform::collections::HashMap"
+            | "hashbrown::hash_map::HashMap"
+            | "indexmap::IndexMap",
+        ) => MapKeys::Concrete,
+        _ if map.reflect_type_path() == DynamicMap::type_path() => MapKeys::Dynamic,
+        _ => return Ok(ApplyCheck::Unresolved),
+    };
+    check_steps(map.iter().map(|(key, value)| {
+        let mut converted = KeyCheck::Leaves(Vec::new());
+        let key_result = match keys {
+            MapKeys::Dynamic => check_conversion(registry, key, &mut converted)?,
+            MapKeys::Concrete => {
+                if let Some(constructor) = key
+                    .get_represented_type_info()
+                    .and_then(|info| registry.get_type_data::<ReflectFromReflect>(info.type_id()))
+                {
+                    let copy = constructor
+                        .from_reflect(key)
+                        .ok_or_else(|| incomplete(key.reflect_type_path()))?;
+                    converted = KeyCheck::Leaves(vec![copy.into_partial_reflect()]);
+                    ApplyCheck::Valid
                 } else {
-                    check_element(registry, value)?;
+                    ApplyCheck::Unresolved
                 }
-            }
+            },
+        };
+        if matches!(key_result, ApplyCheck::BevyFails) {
+            return Ok(ApplyCheck::BevyFails);
+        }
+        let value_result = check_conversion(registry, value, &mut KeyCheck::Ignore)?;
+        match (key_result, &value_result) {
+            (_, ApplyCheck::BevyFails) => Ok(ApplyCheck::BevyFails),
+            (ApplyCheck::Unresolved, _) => Ok(ApplyCheck::Unresolved),
+            _ => {
+                converted.check(key)?;
+                Ok(value_result)
+            },
+        }
+    }))
+}
+
+fn check_conversion(
+    registry: &TypeRegistry,
+    value: &dyn PartialReflect,
+    key: &mut KeyCheck,
+) -> BrpResult<ApplyCheck> {
+    let kind = value.reflect_ref();
+    if matches!(
+        kind,
+        ReflectRef::Tuple(_)
+            | ReflectRef::TupleStruct(_)
+            | ReflectRef::Struct(_)
+            | ReflectRef::Map(_)
+            | ReflectRef::Set(_)
+    ) {
+        *key = KeyCheck::Unsupported;
+    }
+    let child = |item: &dyn PartialReflect| check_conversion(registry, item, key);
+    match kind {
+        ReflectRef::List(items) => check_steps(items.iter().map(child)),
+        ReflectRef::Set(items) => check_steps(items.iter().map(child)),
+        ReflectRef::Array(items) => check_steps(items.iter().map(child)),
+        ReflectRef::Tuple(items) => check_steps(items.iter_fields().map(child)),
+        ReflectRef::TupleStruct(items) => check_steps(items.iter_fields().map(child)),
+        ReflectRef::Struct(items) => {
+            check_steps(items.iter_fields().map(|(_, item)| item).map(child))
         },
-        (ReflectRef::Map(old), ReflectRef::Map(new)) => {
-            for (key, value) in new.iter() {
-                check_element(registry, key)?;
-                if let Some(item) = old.get(key) {
-                    check(item, value)?;
-                } else {
-                    check_element(registry, value)?;
-                }
-            }
+        ReflectRef::Enum(items) => {
+            check_steps(items.iter_fields().map(|field| field.value()).map(child))
         },
-        (ReflectRef::Set(_), ReflectRef::Set(new)) => {
-            for value in new.iter() {
-                check_element(registry, value)?;
+        other => {
+            if let ReflectRef::Map(items) = other {
+                return map_conversion(registry, items);
             }
-        },
-        (ReflectRef::Struct(old), ReflectRef::Struct(new)) => {
-            for (name, value) in new.iter_fields() {
-                if let Some(item) = old.field(name) {
-                    check(item, value)?;
-                }
+            let ReflectRef::Opaque(leaf) = other else {
+                // Dynamic functions have no reflected hash.
+                *key = KeyCheck::Unsupported;
+                return Ok(ApplyCheck::Valid);
+            };
+            let Ok(copy) = leaf.to_dynamic() else {
+                return Ok(ApplyCheck::BevyFails);
+            };
+            if let KeyCheck::Leaves(leaves) = key {
+                leaves.push(copy);
             }
+            Ok(ApplyCheck::Valid)
         },
-        (ReflectRef::Tuple(old), ReflectRef::Tuple(new)) => {
-            for (item, value) in old.iter_fields().zip(new.iter_fields()) {
-                check(item, value)?;
+    }
+}
+
+// Both map arguments convert before insert_boxed constructs either one.
+fn insertion<const N: usize>(
+    registry: &TypeRegistry,
+    values: [&dyn PartialReflect; N],
+) -> BrpResult<ApplyCheck> {
+    let result = check_steps(
+        values
+            .iter()
+            .map(|value| check_conversion(registry, *value, &mut KeyCheck::Ignore)),
+    )?;
+    if !matches!(result, ApplyCheck::BevyFails) {
+        for value in values {
+            check_element(registry, value)?;
+        }
+    }
+    Ok(result)
+}
+
+fn check_steps(steps: impl Iterator<Item = BrpResult<ApplyCheck>>) -> BrpResult<ApplyCheck> {
+    let mut result = ApplyCheck::Valid;
+    for step in steps {
+        match step? {
+            ApplyCheck::Valid => {},
+            ApplyCheck::Unresolved => result = ApplyCheck::Unresolved,
+            ApplyCheck::BevyFails => return Ok(ApplyCheck::BevyFails),
+        }
+    }
+    Ok(result)
+}
+
+// Only Bevy can read the initial FromWorld value. Assume each collection can grow.
+fn check_collections(
+    registry: &TypeRegistry,
+    current: Option<&dyn PartialReflect>,
+    patch: &dyn PartialReflect,
+) -> BrpResult<ApplyCheck> {
+    let child = |item: &dyn PartialReflect| check_collections(registry, None, item);
+    let check = |(old, new): (&dyn PartialReflect, &dyn PartialReflect)| {
+        check_collections(registry, Some(old), new)
+    };
+    match (
+        current.map(PartialReflect::reflect_ref),
+        patch.reflect_ref(),
+    ) {
+        (None, ReflectRef::List(new)) => {
+            check_steps(new.iter().map(|item| insertion(registry, [item])))
+        },
+        (None, ReflectRef::Set(new)) => {
+            check_steps(new.iter().map(|item| insertion(registry, [item])))
+        },
+        (None, ReflectRef::Map(new)) => check_steps(
+            new.iter()
+                .map(|entry| insertion::<2>(registry, entry.into())),
+        ),
+        (None, ReflectRef::Struct(new)) => {
+            check_steps(new.iter_fields().map(|(_, item)| child(item)))
+        },
+        (None, ReflectRef::Tuple(new)) => check_steps(new.iter_fields().map(child)),
+        (None, ReflectRef::TupleStruct(new)) => check_steps(new.iter_fields().map(child)),
+        (None, ReflectRef::Array(new)) => check_steps(new.iter().map(child)),
+        (None, ReflectRef::Enum(new)) => check_steps(new.iter_fields().map(|field| {
+            let result = child(field.value())?;
+            if !matches!(result, ApplyCheck::BevyFails) {
+                // A variant change constructs each field instead of updating it.
+                check_element(registry, field.value())?;
             }
+            Ok(result)
+        })),
+        (Some(ReflectRef::List(old)), ReflectRef::List(new)) => check_steps(
+            new.iter()
+                .enumerate()
+                .map(|(index, value)| match old.get(index) {
+                    Some(item) => check((item, value)),
+                    None => insertion(registry, [value]),
+                }),
+        ),
+        (Some(ReflectRef::Map(old)), ReflectRef::Map(new)) => {
+            check_steps(new.iter().map(|(key, value)| match old.get(key) {
+                Some(item) => check((item, value)),
+                None => insertion(registry, [key, value]),
+            }))
         },
-        (ReflectRef::TupleStruct(old), ReflectRef::TupleStruct(new)) => {
-            for (item, value) in old.iter_fields().zip(new.iter_fields()) {
-                check(item, value)?;
-            }
+        (Some(ReflectRef::Set(old)), ReflectRef::Set(new)) => check_steps(
+            new.iter()
+                .filter(|value| old.get(*value).is_none())
+                .map(|value| insertion(registry, [value])),
+        ),
+        (Some(ReflectRef::Struct(old)), ReflectRef::Struct(new)) => check_steps(
+            new.iter_fields()
+                .filter_map(|(name, value)| old.field(name).map(|item| check((item, value)))),
+        ),
+        (Some(ReflectRef::Tuple(old)), ReflectRef::Tuple(new)) => {
+            check_steps(old.iter_fields().zip(new.iter_fields()).map(check))
         },
-        (ReflectRef::Array(old), ReflectRef::Array(new)) => {
-            for (item, value) in old.iter().zip(new.iter()) {
-                check(item, value)?;
-            }
+        (Some(ReflectRef::TupleStruct(old)), ReflectRef::TupleStruct(new)) => {
+            check_steps(old.iter_fields().zip(new.iter_fields()).map(check))
         },
-        (ReflectRef::Enum(old), ReflectRef::Enum(new))
+        (Some(ReflectRef::Array(old)), ReflectRef::Array(new)) => {
+            check_steps(old.iter().zip(new.iter()).map(check))
+        },
+        (Some(ReflectRef::Enum(old)), ReflectRef::Enum(new))
             if old.variant_name() == new.variant_name() =>
         {
-            for index in 0..new.field_len() {
-                let item = match new.name_at(index) {
+            check_steps(new.iter_fields().enumerate().filter_map(|(index, field)| {
+                let item = match field.name() {
                     Some(name) => old.field(name),
                     None => old.field_at(index),
-                };
-                if let (Some(item), Some(value)) = (item, new.field_at(index)) {
-                    check(item, value)?;
-                }
-            }
+                }?;
+                Some(check((item, field.value())))
+            }))
         },
-        _ => {},
+        (Some(ReflectRef::Enum(old)), ReflectRef::Enum(_)) => {
+            Ok(variant_change(registry, old.as_partial_reflect(), patch))
+        },
+        _ => Ok(ApplyCheck::Valid),
     }
-    Ok(())
 }
