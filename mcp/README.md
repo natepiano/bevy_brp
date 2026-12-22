@@ -267,6 +267,7 @@ Install `ffmpeg` on the app host. The app records its own primary window in real
    Use integers from 1 to 120 for `fps` and from 1 to 600 for `max_seconds`. Both default to 60. Both tools use port 15702 by default.
 2. Call `brp_extras_stop_recording` with `{"port":15702}` to finish the MP4 and get its path and statistics.
    The `repeated_frames` count shows how many frames the video repeats because the app or encoder was late.
+   A high frame rate with a large window can repeat frames.
 
 Recording stops at `max_seconds` or when the primary window changes size or closes (`window_resized`).
 The app reports `encoder_exited` only if `ffmpeg` exits with status 0 before the stop.

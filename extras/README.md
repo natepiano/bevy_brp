@@ -69,6 +69,7 @@ Screenshots take priority over video frames.
 2. Call `brp_extras/stop_recording` without parameters.
    The call waits for the complete MP4 and returns `path`, `duration` in seconds, `frames`, `repeated_frames`, `bytes` and `stop_reason`.
    The video repeats frames when the app or encoder is late. The `repeated_frames` field counts these repeats.
+   A high frame rate with a large window can repeat frames.
 
 A successful manual stop returns `requested`.
 If the app receives no frames, the call returns an error.
