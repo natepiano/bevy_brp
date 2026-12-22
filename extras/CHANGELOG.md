@@ -10,6 +10,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Add `brp_extras/start_recording` and `brp_extras/stop_recording` for real-time MP4 capture with the optional `recording` feature and external `ffmpeg`.
 
+### Changed
+- Some requests that succeeded before can now return an error.
+  If only `FromWorld` can construct a type, supply complete list elements, map values and enum variants during construction.
+  This rule applies to `world.spawn_entity`, `world.insert_components`, `world.insert_resources`, `world.write_message` and `world.trigger_event`.
+  Mutation methods can still update existing entries with partial values.
+
+### Fixed
+- A remote request that Bevy cannot build now returns an error. The app continues to run.
+  Before this fix, the app could panic.
+  Extras adds a guard to selected built-in remote methods. The guard has these limits.
+
+  - The guard predicts how Bevy collections and derived types apply changes.
+    It cannot always predict custom `FromReflect` implementations, map conversions or enum switches.
+    A later refusal can replace an earlier error, or the app can still panic.
+  - The guard tests enum changes on a copy. Field default functions can run more than once.
+    Extra calls can change external state and the resulting field values.
+  - When only `FromWorld` can construct a type, the guard treats each list element as new.
+    It can reject a complete element that Bevy could apply to an existing entry.
+    The guard cannot check the map keys or set elements that `FromWorld` supplies.
+    Bevy can still panic if one lacks a reflected hash.
+  - Bevy can still panic when it converts nested sets to dynamic values.
+    This can occur when Bevy extends a list, inserts a map value or adds a set element.
+  - A custom `PartialReflect` implementation can return no result when it compares two values of the same type.
+    The app can panic when it compares these set elements or map keys.
+  - If a component has a custom read accessor and no world registration, Bevy cannot supply mutability data.
+    Extras cannot check immutability in this case.
+  - The guard does not check work inside a registered deserializer.
+  - If an alias starts a watch, use that alias to read buffered events after the target disappears.
+    The guarded method can reject the missing target.
+
 ## [0.24.1] - 2026-12-19
 
 ### Fixed

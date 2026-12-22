@@ -79,6 +79,46 @@
 //!
 //! # Available BRP Methods
 //!
+//! ## Checks for built-in methods
+//!
+//! Extras adds a guard to selected built-in methods in the main and render worlds.
+//! Custom handlers and aliases keep their original behavior.
+//!
+//! - `world.write_message` and `world.trigger_event` check whether the type has a suitable
+//!   constructor.
+//! - `world.spawn_entity`, `world.insert_components` and `world.insert_resources` check reflection
+//!   data and constructor requirements before insertion.
+//! - `world.mutate_components` and `world.mutate_resources` check target existence and mutability.
+//!   Extras checks new collection elements and checks the hash and equality of set elements and map
+//!   keys.
+//! - `world.reparent_entities` checks the parent and children.
+//! - `world.observe+watch` checks the target when the watch starts.
+//!
+//! ### Limits
+//!
+//! - If only `FromWorld` can construct a type, supply complete list elements, map values and enum
+//!   variants during construction. This rule applies to `world.spawn_entity`,
+//!   `world.insert_components`, `world.insert_resources`, `world.write_message` and
+//!   `world.trigger_event`. Mutation methods can still update existing entries with partial values.
+//! - The guard predicts how Bevy collections and derived types apply changes. It cannot always
+//!   predict custom `FromReflect` implementations, map conversions or enum switches. A later
+//!   refusal can replace an earlier error, or the app can still panic.
+//! - The guard tests enum changes on a copy. Field default functions can run more than once. Extra
+//!   calls can change external state and the resulting field values.
+//! - When only `FromWorld` can construct a type, the guard treats each list element as new. It can
+//!   reject a complete element that Bevy could apply to an existing entry. The guard cannot check
+//!   the map keys or set elements that `FromWorld` supplies. Bevy can still panic if one lacks a
+//!   reflected hash.
+//! - Bevy can still panic when it converts nested sets to dynamic values. This can occur when Bevy
+//!   extends a list, inserts a map value or adds a set element.
+//! - A custom `PartialReflect` implementation can return no result when it compares two values of
+//!   the same type. The app can panic when it compares these set elements or map keys.
+//! - If a component has a custom read accessor and no world registration, Bevy cannot supply
+//!   mutability data. Extras cannot check immutability in this case.
+//! - The guard does not check work inside a registered deserializer.
+//! - If an alias starts a watch, use that alias to read buffered events after the target
+//!   disappears. The guarded method can reject the missing target.
+//!
 //! ## App Lifecycle
 //!
 //! ### `brp_extras/screenshot`
@@ -284,6 +324,7 @@ mod mouse;
 mod plugin;
 #[cfg(all(feature = "recording", not(target_arch = "wasm32")))]
 mod recording;
+mod remote_guard;
 mod screenshot;
 mod shutdown;
 #[cfg(not(target_arch = "wasm32"))]
