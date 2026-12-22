@@ -1,6 +1,8 @@
 //! Own the encoder, its input pipe and the unpublished MP4 on one thread.
 
 use std::fs::File;
+use std::io::Error;
+use std::io::ErrorKind;
 use std::io::Read;
 use std::io::Seek;
 use std::io::SeekFrom;
@@ -208,7 +210,7 @@ impl Encoder {
             .stdout(Stdio::null())
             .stderr(errors.try_clone().map_err(BrpError::internal)?)
             .spawn()
-            .map_err(|error| BrpError::internal(format!("Cannot start ffmpeg: {error}")))?;
+            .map_err(spawn_error)?;
         let input = child
             .stdin
             .take()
@@ -295,16 +297,28 @@ fn probe_status(mut child: Child, limit: Duration) -> BrpResult<ExitStatus> {
     }
 }
 
-pub(super) fn check_encoder() -> BrpResult<()> {
+fn spawn_error(error: Error) -> BrpError {
+    if error.kind() == ErrorKind::NotFound {
+        return BrpError::internal(
+            "Cannot find ffmpeg. Install ffmpeg on the computer that runs the app, \
+             make sure that it is on PATH, then call start_recording again.",
+        );
+    }
+    BrpError::internal(format!("Cannot run ffmpeg: {error}"))
+}
+
+pub(super) fn check_encoder() -> BrpResult<()> { probe_encoder(&mut Command::new("ffmpeg")) }
+
+fn probe_encoder(command: &mut Command) -> BrpResult<()> {
     let mut list = tempfile::tempfile().map_err(BrpError::internal)?;
     let mut errors = tempfile::tempfile().map_err(BrpError::internal)?;
-    let child = Command::new("ffmpeg")
+    let child = command
         .args(["-hide_banner", "-encoders"])
         .stdin(Stdio::null())
         .stdout(list.try_clone().map_err(BrpError::internal)?)
         .stderr(errors.try_clone().map_err(BrpError::internal)?)
         .spawn()
-        .map_err(|error| BrpError::internal(format!("Cannot run ffmpeg: {error}")))?;
+        .map_err(spawn_error)?;
     let status = probe_status(child, PROBE_LIMIT)?;
     list.rewind().map_err(BrpError::internal)?;
     let mut output = String::new();
@@ -498,6 +512,20 @@ mod tests {
     use crate::recording::session::RecordingState;
     use crate::recording::session::stop;
     use crate::recording::writer;
+
+    #[test]
+    fn missing_ffmpeg_reports_installation_steps() -> BrpResult<()> {
+        let folder = tempfile::TempDir::new().map_err(BrpError::internal)?;
+        let error = probe_encoder(&mut Command::new(folder.path().join("ffmpeg")))
+            .err()
+            .ok_or_else(|| BrpError::internal("The missing program ran"))?;
+        assert_eq!(
+            error.message,
+            "Cannot find ffmpeg. Install ffmpeg on the computer that runs the app, \
+             make sure that it is on PATH, then call start_recording again."
+        );
+        Ok(())
+    }
 
     #[cfg(unix)]
     #[test]
