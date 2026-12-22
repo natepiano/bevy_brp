@@ -24,11 +24,13 @@ use serde::Serialize;
 use serde_json::Value;
 use serde_json::json;
 
+use super::constants::CHANNEL_CAPACITY;
 use super::constants::DRAIN_LIMIT;
 use super::constants::ENCODER;
 use super::constants::FINISH_LIMIT;
-use super::constants::IN_FLIGHT;
+use super::constants::PENDING_LIMIT;
 use super::constants::SHUTDOWN_LIMIT;
+use super::constants::WRITER_LIMIT;
 use super::request::Request;
 use super::writer;
 use super::writer::Control;
@@ -110,17 +112,26 @@ enum Readback {
     Ready(Box<Image>),
 }
 
-// Capture::permit moves into PendingWrite. write_once releases it after the first write.
 struct Capture {
-    entity: Entity,
-    tick:   u128,
-    permit: Arc<()>,
-    image:  Readback,
+    requested: Instant,
+    entity:    Entity,
+    tick:      u128,
+    image:     Readback,
 }
 
 pub(super) fn needs_update(state: Res<RecordingState>) -> bool {
     matches!(state.recorder, Recorder::Active(_))
         || matches!(state.delivery, StopDelivery::Suppress(_))
+}
+
+fn start_response(request: &Request, output: UVec2) -> Value {
+    json!({
+        RESPONSE_PATH_FIELD: request.path.to_string_lossy(),
+        RESPONSE_WIDTH_FIELD: output.x,
+        RESPONSE_HEIGHT_FIELD: output.y,
+        RESPONSE_FPS_FIELD: request.fps,
+        RESPONSE_ENCODER_FIELD: ENCODER,
+    })
 }
 
 pub(super) fn start(
@@ -169,14 +180,8 @@ pub(super) fn start(
         *availability = EncoderAvailability::Available;
     }
     let output = writer::padded(size);
-    let response = json!({
-        RESPONSE_PATH_FIELD: request.path,
-        RESPONSE_WIDTH_FIELD: output.x,
-        RESPONSE_HEIGHT_FIELD: output.y,
-        RESPONSE_FPS_FIELD: request.fps,
-        RESPONSE_ENCODER_FIELD: ENCODER,
-    });
-    let (sender, frames) = mpsc::sync_channel(IN_FLIGHT + 1);
+    let response = start_response(&request, output);
+    let (sender, frames) = mpsc::sync_channel(CHANNEL_CAPACITY);
     let (completed, result) = mpsc::channel();
     let fps = request.fps;
     let control = Control::default();
@@ -206,7 +211,7 @@ pub(super) fn start(
         started: Instant::now(),
         phase: Phase::Recording,
         next_tick: 0,
-        pending: VecDeque::with_capacity(IN_FLIGHT),
+        pending: VecDeque::with_capacity(PENDING_LIMIT),
         permits: Arc::new(()),
         sender,
         result: Mutex::new(result),
@@ -247,6 +252,25 @@ fn captured(mut event: On<ScreenshotCaptured>, mut state: ResMut<RecordingState>
     {
         capture.image = Readback::Ready(Box::new(std::mem::take(&mut event.event_mut().image)));
     }
+}
+
+fn retain_captures(
+    pending: &mut VecDeque<Capture>,
+    phase: &Phase,
+    now: Instant,
+    exists: impl Fn(Entity) -> bool,
+) {
+    // Keep the entity alive. Bevy inserts Captured when a late image arrives.
+    pending.retain(|capture| {
+        matches!(capture.image, Readback::Ready(_))
+            || (exists(capture.entity)
+                && (!matches!(phase, Phase::Recording)
+                    || now.duration_since(capture.requested) <= DRAIN_LIMIT))
+    });
+}
+
+const fn can_request_capture(pending: usize, writer: usize) -> bool {
+    pending < PENDING_LIMIT && writer < WRITER_LIMIT
 }
 
 pub(super) fn advance(
@@ -298,10 +322,10 @@ pub(super) fn advance(
         state.recorder = Recorder::Finished(Err(writer::timeout_error()));
         return;
     }
-    session.pending.retain(|capture| {
-        matches!(capture.image, Readback::Ready(_)) || entities.contains(capture.entity)
-    });
     let now = Instant::now();
+    retain_captures(&mut session.pending, &session.phase, now, |entity| {
+        entities.contains(entity)
+    });
     let elapsed = now.duration_since(session.started);
     if !windows
         .get(session.window)
@@ -312,11 +336,13 @@ pub(super) fn advance(
         session.stop(StopReason::MaxSeconds);
     }
     session.flush();
-    if !matches!(session.phase, Phase::Recording) || Arc::strong_count(&session.permits) > IN_FLIGHT
-    {
+    let pending = session.pending.len();
+    // The session owns one reference. Each pending write owns one more.
+    let writer = Arc::strong_count(&session.permits) - 1;
+    if !matches!(session.phase, Phase::Recording) || !can_request_capture(pending, writer) {
         return;
     }
-    let tick = frame_count(elapsed, session.fps);
+    let tick = request_tick(elapsed, session.fps);
     if tick < session.next_tick
         || (session.next_tick != 0 && tick >= frame_count(session.limit, session.fps))
     {
@@ -340,9 +366,9 @@ pub(super) fn advance(
     };
     let entity = commands.spawn(target).observe(captured).id();
     session.pending.push_back(Capture {
+        requested: now,
         entity,
         tick,
-        permit: session.permits.clone(),
         image: Readback::Waiting,
     });
     session.next_tick = tick + 1;
@@ -379,7 +405,7 @@ impl Session {
                 let _ = self.sender.try_send(Work::Frame(PendingWrite {
                     tick: capture.tick,
                     image,
-                    permit: capture.permit,
+                    permit: self.permits.clone(),
                 }));
             }
         }
@@ -426,7 +452,11 @@ impl Drop for Session {
     }
 }
 
-// Count video timestamps strictly before the next request or the end of the clip.
+const fn request_tick(elapsed: Duration, fps: NonZeroU32) -> u128 {
+    (elapsed.as_nanos() * fps.get() as u128 + 500_000_000) / 1_000_000_000
+}
+
+// Count video timestamps strictly before the end of the clip.
 pub(super) const fn frame_count(elapsed: Duration, fps: NonZeroU32) -> u128 {
     (elapsed.as_nanos() * fps.get() as u128).div_ceil(1_000_000_000)
 }
@@ -456,18 +486,62 @@ mod tests {
     use crate::recording::fixture::*;
     use crate::recording::remote_methods;
 
+    #[cfg(unix)]
     #[test]
-    fn each_frame_uses_the_latest_request_at_or_before_its_timestamp() {
-        // The next request starts at the first tick on or after its time.
+    fn start_response_accepts_a_non_utf8_path() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let request = Request {
+            path:        std::ffi::OsStr::from_bytes(b"/\xff/clip.mp4").into(),
+            fps:         sixty(),
+            max_seconds: sixty(),
+        };
+        assert_eq!(start_response(&request, SIZE)["path"], "/\u{fffd}/clip.mp4");
+    }
+
+    #[test]
+    fn gpu_and_writer_limits_control_capture_requests_separately() {
+        for (pending, writer, expected) in
+            [(3, 0, true), (0, 3, false), (6, 0, false), (5, 2, true)]
+        {
+            assert_eq!(
+                can_request_capture(pending, writer),
+                expected,
+                "{pending} pending, {writer} at the writer"
+            );
+        }
+    }
+
+    #[test]
+    fn expired_captures_free_pending_slots_while_recording() {
+        let start = Instant::now();
+        let now = start + DRAIN_LIMIT + Duration::from_millis(1);
+        let waiting = |requested, tick| Capture {
+            requested,
+            entity: Entity::PLACEHOLDER,
+            tick,
+            image: Readback::Waiting,
+        };
+        let mut pending = VecDeque::from([waiting(start, 0), waiting(now, 1)]);
+        retain_captures(&mut pending, &Phase::Recording, now, |_| true);
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending.front().map(|capture| capture.requested), Some(now));
+        assert!(can_request_capture(pending.len(), 0));
+    }
+
+    #[test]
+    fn requests_use_the_nearest_tick_and_the_clip_end_rounds_up() {
+        let tick = |micros| request_tick(Duration::from_micros(micros), sixty());
+        assert_eq!([0, 16_700, 33_300, 50_050].map(tick), [0, 1, 2, 3]);
+        assert_eq!(frame_count(Duration::from_micros(50_001), sixty()), 4);
         for (start_us, end_us, frames, repeats) in [
             (0, 1, 1, 0),
             (1, 16_666, 1, 0),
             (16_666, 16_667, 1, 0),
             (0, 50_000, 3, 2),
             (50_000, 50_001, 1, 0),
-            (50_001, 1_000_000, 56, 55),
+            (50_001, 1_000_000, 57, 56),
         ] {
-            let tick = |micros| frame_count(Duration::from_micros(micros), sixty());
             assert_eq!(
                 frame_span(tick(start_us), tick(end_us)),
                 (frames, repeats),
@@ -507,17 +581,17 @@ mod tests {
                 };
                 if matches!(ending, Ending::MissingReadback) {
                     session.pending.push_back(Capture {
-                        entity: Entity::PLACEHOLDER,
-                        tick:   0,
-                        permit: session.permits.clone(),
-                        image:  Readback::Waiting,
+                        requested: Instant::now(),
+                        entity:    Entity::PLACEHOLDER,
+                        tick:      0,
+                        image:     Readback::Waiting,
                     });
                 }
                 session.pending.push_back(Capture {
-                    entity: Entity::PLACEHOLDER,
-                    image:  Readback::Ready(Box::new(solid(SIZE, RED_BGRA))),
-                    permit: session.permits.clone(),
-                    tick:   2,
+                    requested: Instant::now(),
+                    entity:    Entity::PLACEHOLDER,
+                    image:     Readback::Ready(Box::new(solid(SIZE, RED_BGRA))),
+                    tick:      2,
                 });
                 match ending {
                     Ending::Shutdown => {},

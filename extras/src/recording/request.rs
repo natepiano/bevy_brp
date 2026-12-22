@@ -8,6 +8,8 @@ use bevy_remote::BrpResult;
 use serde::Deserialize;
 use serde_json::Value;
 
+use super::constants::MAX_FPS;
+use super::constants::MAX_SECONDS;
 use super::constants::sixty;
 use crate::brp_request;
 use crate::brp_request::EmptyParamsPolicy;
@@ -25,6 +27,16 @@ pub(super) struct Request {
 impl Request {
     pub(super) fn parse(params: Option<Value>) -> BrpResult<Self> {
         let mut request: Self = brp_request::parse_request(params, EmptyParamsPolicy::Reject)?;
+        for (field, value, limit) in [
+            ("fps", request.fps.get(), MAX_FPS),
+            ("max_seconds", request.max_seconds.get(), MAX_SECONDS),
+        ] {
+            if value > limit {
+                return Err(brp_request::invalid_params(format!(
+                    "{field} must be from 1 to {limit}. Got {value}"
+                )));
+            }
+        }
         if request
             .path
             .as_os_str()
@@ -55,6 +67,23 @@ mod tests {
     use super::*;
     #[test]
     fn refuses_invalid_recording_requests() {
+        for (field, limit, positional) in [
+            ("fps", 120, json!(["clip.mp4", 121, 60])),
+            ("max_seconds", 600, json!(["clip.mp4", 60, 601])),
+        ] {
+            let named = |value| json!({"path":"clip.mp4", (field):value});
+            assert!(Request::parse(Some(named(limit))).is_ok());
+            let value = limit + 1;
+            for params in [named(value), positional] {
+                let result = Request::parse(Some(params));
+                assert!(
+                    matches!(&result, Err(error) if error.code == bevy_remote::error_codes::INVALID_PARAMS
+                    && error.message == format!("{field} must be from 1 to {limit}. Got {value}")),
+                    "{field} = {value}: {:?}",
+                    result.err()
+                );
+            }
+        }
         for params in [
             json!({}),
             json!({"path":"clip.mov"}),

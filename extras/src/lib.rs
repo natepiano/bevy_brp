@@ -164,7 +164,7 @@
 //! Record the primary window in real time. Enable the native `recording` feature and install
 //! `ffmpeg` with `libx264` or, on macOS, `h264_videotoolbox`.
 //! - `path` (required) specifies an MP4 file with the extension `.mp4` in an existing folder.
-//! - `fps` and `max_seconds` are positive integers. Each defaults to 60.
+//! - Use integers from 1 to 120 for `fps` and from 1 to 600 for `max_seconds`. Both default to 60.
 //!
 //! The result gives the absolute `path`, padded pixel `width` and `height`, `fps` and `encoder`.
 //! Screenshots take priority. The video excludes audio and the system pointer.
@@ -172,8 +172,14 @@
 //! ### `brp_extras/stop_recording`
 //! Stop the native recording. Omit the parameters. The response waits for file publication.
 //! It gives `path`, `duration` in seconds, `frames`, `repeated_frames`, `bytes` and `stop_reason`.
-//! A time limit, window resize, encoder exit or app shutdown also stops recording.
-//! After an automatic stop, retrieve the result before starting another recording.
+//! Recording stops at `max_seconds` or when the primary window changes size or closes
+//! (`window_resized`). The app reports `encoder_exited` only if `ffmpeg` exits with status 0 before
+//! the stop. If `ffmpeg` fails, `brp_extras/stop_recording` returns an error. The app preserves any
+//! existing file and publishes no new file. After an automatic stop, call
+//! `brp_extras/stop_recording` to get the result before you start another recording.
+//!
+//! At shutdown, the app allows up to 3 seconds to save the file.
+//! It logs the outcome and keeps no result for a later call.
 //!
 //! ### `brp_extras/shutdown`
 //! Schedules a graceful application shutdown. No parameters.

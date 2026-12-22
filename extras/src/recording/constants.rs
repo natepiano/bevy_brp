@@ -3,7 +3,16 @@
 use std::num::NonZeroU32;
 use std::time::Duration;
 
-pub(super) const IN_FLIGHT: usize = 3;
+pub(super) const MAX_FPS: u32 = 120;
+pub(super) const MAX_SECONDS: u32 = 600;
+
+// Limit the captures that wait for GPU readback or an earlier capture.
+pub(super) const PENDING_LIMIT: usize = 6;
+// Stop new requests when this many frames await their first encoder write.
+pub(super) const WRITER_LIMIT: usize = 3;
+// A flush can send all pending captures while the writer holds three frames.
+// Reserve one more slot for Finish so try_send always has room.
+pub(super) const CHANNEL_CAPACITY: usize = PENDING_LIMIT + WRITER_LIMIT + 1;
 pub(super) const DRAIN_LIMIT: Duration = Duration::from_secs(3);
 pub(super) const SHUTDOWN_LIMIT: Duration = Duration::from_secs(3);
 pub(super) const FINISH_LIMIT: Duration = Duration::from_secs(30);

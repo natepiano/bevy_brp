@@ -6,14 +6,16 @@ Example
 {"path":"clip.mp4","fps":30,"max_seconds":10,"port":15702}
 
 Choose a path that ends in .mp4 in an existing folder on the app host.
-Use positive integers for fps and max_seconds. Both default to 60.
+Use integers from 1 to 120 for fps and from 1 to 600 for max_seconds. Both default to 60.
 The BRP port defaults to 15702.
 The app returns the absolute path, width, height, fps and encoder when recording starts.
 
 Call brp_extras_stop_recording to finish early.
-Recording stops at max_seconds, when the window changes size or when ffmpeg exits.
-The app keeps the result in these three cases.
-Call brp_extras_stop_recording to get the result before you start another recording.
+Recording stops at max_seconds or when the primary window changes size or closes (window_resized).
+The app reports encoder_exited only if ffmpeg exits with status 0 before the stop.
+If ffmpeg fails, brp_extras_stop_recording returns an error. The app preserves any existing file and publishes no new file.
+After an automatic stop, call brp_extras_stop_recording to get the result before you start another recording.
 
-At shutdown, the app finishes the file and logs the result. It keeps no result for a later call.
-The repeated_frames count tells you how many frames the video repeats because the app or encoder was late.
+At shutdown, the app allows up to 3 seconds to save the file.
+It logs the outcome and keeps no result for a later call.
+The repeated_frames field counts the frames that the video repeats.

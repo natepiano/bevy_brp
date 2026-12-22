@@ -24,10 +24,10 @@ const fn sixty() -> NonZeroU32 {
 pub struct StartRecordingParams {
     /// Choose a file with the extension `.mp4` in an existing folder on the app host.
     pub path:        String,
-    /// Frames per second. Use a positive integer. The default is 60.
+    /// Frames per second. Use an integer from 1 to 120. The default is 60.
     #[serde(default = "sixty")]
     pub fps:         NonZeroU32,
-    /// Maximum duration in seconds. Use a positive integer. The default is 60.
+    /// Maximum duration in seconds. Use an integer from 1 to 600. The default is 60.
     #[serde(default = "sixty")]
     pub max_seconds: NonZeroU32,
     /// The BRP port defaults to 15702.
@@ -65,7 +65,7 @@ pub struct StopRecordingResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[to_result(skip_if_none)]
     pub result:           Option<Value>,
-    /// The result contains the absolute path.
+    /// The message confirms that the app saved the recording.
     #[to_message(message_template = "Recording saved")]
     pub message_template: String,
 }

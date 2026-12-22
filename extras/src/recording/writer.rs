@@ -8,6 +8,8 @@ use std::io::Seek;
 use std::io::SeekFrom;
 use std::io::Write;
 use std::num::NonZeroU32;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Child;
 use std::process::ChildStdin;
@@ -44,7 +46,6 @@ use crate::constants::RESPONSE_FRAMES_FIELD;
 use crate::constants::RESPONSE_PATH_FIELD;
 use crate::constants::RESPONSE_REPEATED_FRAMES_FIELD;
 use crate::constants::RESPONSE_STOP_REASON_FIELD;
-use crate::support;
 
 pub(super) enum Work {
     Frame(PendingWrite),
@@ -396,7 +397,15 @@ fn command(size: UVec2, fps: NonZeroU32, format: TextureFormat) -> BrpResult<Com
 }
 
 fn temporary_video(folder: &Path) -> BrpResult<TempPath> {
-    support::temporary_capture(folder)
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(".brp-capture-");
+    #[cfg(unix)]
+    {
+        // The OS applies the process umask at creation.
+        builder.permissions(std::fs::Permissions::from_mode(0o666));
+    }
+    builder
+        .tempfile_in(folder)
         .map(tempfile::NamedTempFile::into_temp_path)
         .map_err(BrpError::internal)
 }
@@ -473,22 +482,27 @@ pub(super) fn record(
     let result = first
         .write_once(&mut encoder)
         .and_then(|last| stream(&mut encoder, last, origin, fps, frames));
+    let completed = encoder.finish(result)?;
+    let bytes = temporary.metadata().map_err(BrpError::internal)?.len();
+    if completed.frames == 0 || bytes == 0 {
+        return Err(BrpError::internal("ffmpeg produced an empty recording"));
+    }
+    control.publish(temporary, path)?;
+    recording_result(path, fps, completed, bytes)
+}
+
+fn recording_result(path: &Path, fps: NonZeroU32, completed: Completed, bytes: u64) -> BrpResult {
     let Completed {
         reason,
         frames,
         repeats,
-    } = encoder.finish(result)?;
-    let bytes = temporary.metadata().map_err(BrpError::internal)?.len();
-    if frames == 0 || bytes == 0 {
-        return Err(BrpError::internal("ffmpeg produced an empty recording"));
-    }
-    control.publish(temporary, path)?;
+    } = completed;
     let duration = Duration::from_nanos(
         u64::try_from(frames * 1_000_000_000 / u128::from(fps.get()))
             .map_err(BrpError::internal)?,
     );
     Ok(json!({
-        RESPONSE_PATH_FIELD: path,
+        RESPONSE_PATH_FIELD: path.to_string_lossy(),
         RESPONSE_DURATION_FIELD: duration.as_secs_f64(),
         RESPONSE_FRAMES_FIELD: frames,
         RESPONSE_REPEATED_FRAMES_FIELD: repeats,
@@ -505,13 +519,31 @@ mod tests {
     use bevy::prelude::World;
 
     use super::*;
-    use crate::recording::constants::IN_FLIGHT;
+    use crate::recording::constants::CHANNEL_CAPACITY;
     use crate::recording::constants::sixty;
     use crate::recording::fixture::*;
     use crate::recording::session::Recorder;
     use crate::recording::session::RecordingState;
     use crate::recording::session::stop;
     use crate::recording::writer;
+
+    #[cfg(unix)]
+    #[test]
+    fn recording_result_accepts_a_non_utf8_path() -> BrpResult<()> {
+        use std::os::unix::ffi::OsStrExt;
+
+        let path = Path::new(std::ffi::OsStr::from_bytes(b"/\xff/clip.mp4"));
+        let completed = Completed {
+            reason:  StopReason::Requested,
+            frames:  1,
+            repeats: 0,
+        };
+        assert_eq!(
+            recording_result(path, sixty(), completed, 1)?["path"],
+            "/\u{fffd}/clip.mp4"
+        );
+        Ok(())
+    }
 
     #[test]
     fn missing_ffmpeg_reports_installation_steps() -> BrpResult<()> {
@@ -530,10 +562,9 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn published_video_uses_the_normal_file_mode_and_cannot_expire() -> BrpResult<()> {
-        use std::os::unix::fs::PermissionsExt;
-
         let folder = tempfile::TempDir::new().map_err(BrpError::internal)?;
-        let reference = File::create(folder.path().join("ordinary")).map_err(BrpError::internal)?;
+        let reference = folder.path().join("ordinary");
+        std::fs::write(&reference, b"ordinary").map_err(BrpError::internal)?;
         let destination = folder.path().join("clip.mp4");
         let control = Control::default();
         control.limit(Duration::from_secs(60));
@@ -592,7 +623,7 @@ mod tests {
         size: UVec2,
         work: impl IntoIterator<Item = Work>,
     ) -> BrpResult {
-        let (sender, receiver) = mpsc::sync_channel(IN_FLIGHT + 1);
+        let (sender, receiver) = mpsc::sync_channel(CHANNEL_CAPACITY);
         for item in work {
             sender.try_send(item).map_err(BrpError::internal)?;
         }

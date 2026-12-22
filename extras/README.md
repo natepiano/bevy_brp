@@ -64,22 +64,22 @@ Screenshots take priority over video frames.
 
 1. Call `brp_extras/start_recording` with `{"path":"clip.mp4","fps":30,"max_seconds":10}`.
    The required `path` must end in `.mp4` and name a file in an existing folder.
-   Both `fps` and `max_seconds` accept positive integers and default to 60.
+   Use integers from 1 to 120 for `fps` and from 1 to 600 for `max_seconds`. Both default to 60.
    The app returns the absolute `path`, padded pixel `width` and `height`, `fps` and `encoder`.
 2. Call `brp_extras/stop_recording` without parameters.
    The call waits for the complete MP4 and returns `path`, `duration` in seconds, `frames`, `repeated_frames`, `bytes` and `stop_reason`.
    The video repeats frames when the app or encoder is late. The `repeated_frames` field counts these repeats.
 
 A successful manual stop returns `requested`.
-If you stop before the app captures the first frame, the call returns an error.
-The app has no frames to save.
+If the app receives no frames, the call returns an error.
 
-Recording stops at `max_seconds`, when the window changes size (`window_resized`) or when `ffmpeg` exits (`encoder_exited`).
-The app keeps the result in these three cases.
-Call `brp_extras/stop_recording` to get the result before you start another recording.
+Recording stops at `max_seconds` or when the primary window changes size or closes (`window_resized`).
+The app reports `encoder_exited` only if `ffmpeg` exits with status 0 before the stop.
+If `ffmpeg` fails, `brp_extras/stop_recording` returns an error. The app preserves any existing file and publishes no new file.
+After an automatic stop, call `brp_extras/stop_recording` to get the result before you start another recording.
 
-At shutdown, the app finishes the file and logs the result. It keeps no result for a later call.
-If `ffmpeg` fails, the app reports the error and preserves any existing destination file.
+At shutdown, the app allows up to 3 seconds to save the file.
+It logs the outcome and keeps no result for a later call.
 
 ## WASM Support
 

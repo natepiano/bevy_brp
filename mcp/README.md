@@ -264,15 +264,17 @@ Install `ffmpeg` on the app host. The app records its own primary window in real
 
 1. Call `brp_extras_start_recording` with `{"path":"clip.mp4","fps":30,"max_seconds":10,"port":15702}`.
    Choose an existing folder on the app host and a file name that ends in `.mp4`.
-   Both `fps` and `max_seconds` default to 60. Both tools use port 15702 by default.
+   Use integers from 1 to 120 for `fps` and from 1 to 600 for `max_seconds`. Both default to 60. Both tools use port 15702 by default.
 2. Call `brp_extras_stop_recording` with `{"port":15702}` to finish the MP4 and get its path and statistics.
    The `repeated_frames` count shows how many frames the video repeats because the app or encoder was late.
 
-Recording stops at `max_seconds`, when the window changes size or when `ffmpeg` exits.
-The app keeps the result in these three cases.
-Call `brp_extras_stop_recording` to get the result before you start another recording.
+Recording stops at `max_seconds` or when the primary window changes size or closes (`window_resized`).
+The app reports `encoder_exited` only if `ffmpeg` exits with status 0 before the stop.
+If `ffmpeg` fails, `brp_extras_stop_recording` returns an error. The app preserves any existing file and publishes no new file.
+After an automatic stop, call `brp_extras_stop_recording` to get the result before you start another recording.
 
-At shutdown, the app finishes the file and logs the result. It keeps no result for a later call.
+At shutdown, the app allows up to 3 seconds to save the file.
+It logs the outcome and keeps no result for a later call.
 
 ## Example Workflow
 
