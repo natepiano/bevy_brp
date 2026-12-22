@@ -2,6 +2,7 @@
 //! Bevy still handles the original request and reports its own parse and lookup errors.
 
 use std::collections::HashSet;
+use std::iter::once_with;
 
 use bevy::ecs::component::ComponentDescriptor;
 use bevy::ecs::reflect::ReflectBundle;
@@ -265,7 +266,7 @@ fn check_construction(
     } else if registration.data::<ReflectFromWorld>().is_some()
         && matches_type(registration.type_info(), payload, Fields::Patch)
     {
-        return match check_collections(registry, None, payload)? {
+        return match check_growth(registry, payload)? {
             ApplyCheck::BevyFails => Err(incomplete(name)),
             ApplyCheck::Valid | ApplyCheck::Unresolved => Ok(()),
         };
@@ -276,7 +277,7 @@ fn check_construction(
     } else {
         return Err(incomplete(name));
     };
-    match check_collections(registry, Some(value.as_partial_reflect()), payload)? {
+    match check_update(registry, value.as_partial_reflect(), payload)? {
         ApplyCheck::BevyFails => Err(incomplete(name)),
         // Even for unresolved steps, try_apply catches errors that make Bevy's apply panic.
         // It can panic only where Bevy would also panic.
@@ -499,7 +500,7 @@ fn check_mutation(
         match sets::deserialize(ty, registry, value) {
             Payload::Validated(payload) => {
                 // The original handler reports ordinary errors from fallible application.
-                check_collections(registry, Some(field), payload.as_ref()).map(|_| ())
+                check_update(registry, field, payload.as_ref()).map(|_| ())
             },
             Payload::BevyError => Ok(()),
             Payload::Rejected(error) => Err(error),
@@ -719,36 +720,16 @@ fn check_steps(steps: impl Iterator<Item = BrpResult<ApplyCheck>>) -> BrpResult<
 }
 
 // Only Bevy can read the initial FromWorld value. Assume each collection can grow.
-fn check_collections(
-    registry: &TypeRegistry,
-    current: Option<&dyn PartialReflect>,
-    patch: &dyn PartialReflect,
-) -> BrpResult<ApplyCheck> {
-    let child = |item: &dyn PartialReflect| check_collections(registry, None, item);
-    let check = |(old, new): (&dyn PartialReflect, &dyn PartialReflect)| {
-        check_collections(registry, Some(old), new)
-    };
-    match (
-        current.map(PartialReflect::reflect_ref),
-        patch.reflect_ref(),
-    ) {
-        (None, ReflectRef::List(new)) => {
-            check_steps(new.iter().map(|item| insertion(registry, [item])))
-        },
-        (None, ReflectRef::Set(new)) => {
-            check_steps(new.iter().map(|item| insertion(registry, [item])))
-        },
-        (None, ReflectRef::Map(new)) => check_steps(
-            new.iter()
-                .map(|entry| insertion::<2>(registry, entry.into())),
-        ),
-        (None, ReflectRef::Struct(new)) => {
-            check_steps(new.iter_fields().map(|(_, item)| child(item)))
-        },
-        (None, ReflectRef::Tuple(new)) => check_steps(new.iter_fields().map(child)),
-        (None, ReflectRef::TupleStruct(new)) => check_steps(new.iter_fields().map(child)),
-        (None, ReflectRef::Array(new)) => check_steps(new.iter().map(child)),
-        (None, ReflectRef::Enum(new)) => check_steps(new.iter_fields().map(|field| {
+fn check_growth(registry: &TypeRegistry, patch: &dyn PartialReflect) -> BrpResult<ApplyCheck> {
+    let child = |item: &dyn PartialReflect| check_growth(registry, item);
+    match patch.reflect_ref() {
+        ReflectRef::List(new) => check_steps(new.iter().map(|item| insertion(registry, [item]))),
+        ReflectRef::Set(new) => check_steps(new.iter().map(|item| insertion(registry, [item]))),
+        ReflectRef::Struct(new) => check_steps(new.iter_fields().map(|(_, item)| child(item))),
+        ReflectRef::Tuple(new) => check_steps(new.iter_fields().map(child)),
+        ReflectRef::TupleStruct(new) => check_steps(new.iter_fields().map(child)),
+        ReflectRef::Array(new) => check_steps(new.iter().map(child)),
+        ReflectRef::Enum(new) => check_steps(new.iter_fields().map(|field| {
             let result = child(field.value())?;
             if !matches!(result, ApplyCheck::BevyFails) {
                 // A variant change constructs each field instead of updating it.
@@ -756,39 +737,79 @@ fn check_collections(
             }
             Ok(result)
         })),
-        (Some(ReflectRef::List(old)), ReflectRef::List(new)) => check_steps(
-            new.iter()
-                .enumerate()
-                .map(|(index, value)| match old.get(index) {
-                    Some(item) => check((item, value)),
-                    None => insertion(registry, [value]),
-                }),
-        ),
-        (Some(ReflectRef::Map(old)), ReflectRef::Map(new)) => {
-            check_steps(new.iter().map(|(key, value)| match old.get(key) {
+        other => {
+            let ReflectRef::Map(new) = other else {
+                return Ok(ApplyCheck::Valid);
+            };
+            check_steps(
+                new.iter()
+                    .map(|entry| insertion::<2>(registry, entry.into())),
+            )
+        },
+    }
+}
+
+// After all updates, Bevy looks up each old key in the patch during retain.
+// Only dynamic patches need a reflected hash for this lookup.
+fn check_retain<'a>(
+    patch: &dyn PartialReflect,
+    held: impl Iterator<Item = &'a dyn PartialReflect>,
+) -> BrpResult<ApplyCheck> {
+    if patch.is_dynamic() {
+        for key in held {
+            if key.reflect_hash().is_none() {
+                return Err(unhashable(key.reflect_type_path()));
+            }
+        }
+    }
+    Ok(ApplyCheck::Valid)
+}
+
+fn check_update(
+    registry: &TypeRegistry,
+    old: &dyn PartialReflect,
+    patch: &dyn PartialReflect,
+) -> BrpResult<ApplyCheck> {
+    let check = |(item, value): (&dyn PartialReflect, &dyn PartialReflect)| {
+        check_update(registry, item, value)
+    };
+    match (old.reflect_ref(), patch.reflect_ref()) {
+        (ReflectRef::List(old), ReflectRef::List(new)) => check_steps(new.iter().enumerate().map(
+            |(index, value)| match old.get(index) {
+                Some(item) => check((item, value)),
+                None => insertion(registry, [value]),
+            },
+        )),
+        (ReflectRef::Map(old), ReflectRef::Map(new)) => {
+            let entries = new.iter().map(|(key, value)| match old.get(key) {
                 Some(item) => check((item, value)),
                 None => insertion(registry, [key, value]),
-            }))
+            });
+            check_steps(entries.chain(once_with(|| {
+                check_retain(patch, old.iter().map(|(key, _)| key))
+            })))
         },
-        (Some(ReflectRef::Set(old)), ReflectRef::Set(new)) => check_steps(
-            new.iter()
+        (ReflectRef::Set(old), ReflectRef::Set(new)) => {
+            let additions = new
+                .iter()
                 .filter(|value| old.get(*value).is_none())
-                .map(|value| insertion(registry, [value])),
-        ),
-        (Some(ReflectRef::Struct(old)), ReflectRef::Struct(new)) => check_steps(
+                .map(|value| insertion(registry, [value]));
+            check_steps(additions.chain(once_with(|| check_retain(patch, old.iter()))))
+        },
+        (ReflectRef::Struct(old), ReflectRef::Struct(new)) => check_steps(
             new.iter_fields()
                 .filter_map(|(name, value)| old.field(name).map(|item| check((item, value)))),
         ),
-        (Some(ReflectRef::Tuple(old)), ReflectRef::Tuple(new)) => {
+        (ReflectRef::Tuple(old), ReflectRef::Tuple(new)) => {
             check_steps(old.iter_fields().zip(new.iter_fields()).map(check))
         },
-        (Some(ReflectRef::TupleStruct(old)), ReflectRef::TupleStruct(new)) => {
+        (ReflectRef::TupleStruct(old), ReflectRef::TupleStruct(new)) => {
             check_steps(old.iter_fields().zip(new.iter_fields()).map(check))
         },
-        (Some(ReflectRef::Array(old)), ReflectRef::Array(new)) => {
+        (ReflectRef::Array(old), ReflectRef::Array(new)) => {
             check_steps(old.iter().zip(new.iter()).map(check))
         },
-        (Some(ReflectRef::Enum(old)), ReflectRef::Enum(new))
+        (ReflectRef::Enum(old), ReflectRef::Enum(new))
             if old.variant_name() == new.variant_name() =>
         {
             check_steps(new.iter_fields().enumerate().filter_map(|(index, field)| {
@@ -799,7 +820,7 @@ fn check_collections(
                 Some(check((item, field.value())))
             }))
         },
-        (Some(ReflectRef::Enum(old)), ReflectRef::Enum(_)) => {
+        (ReflectRef::Enum(old), ReflectRef::Enum(_)) => {
             Ok(variant_change(registry, old.as_partial_reflect(), patch))
         },
         _ => Ok(ApplyCheck::Valid),

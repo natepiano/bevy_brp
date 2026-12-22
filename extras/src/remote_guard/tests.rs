@@ -472,9 +472,90 @@ fn a_map_key_without_reflected_hash_returns_an_error_and_the_next_request_runs()
             Ok(Value::Null)
         );
     }
+    assert_eq!(
+        call(
+            &mut app,
+            method,
+            request("positions", json!({"5":{},"6":{"x":3}}))
+        )?,
+        Ok(Value::Null)
+    );
+    let index = app.world().get::<Index>(entity).ok_or("Missing index")?;
+    assert!(index.positions.contains_key(&6));
+    assert_eq!(
+        call(&mut app, method, request("positions", json!({"5":{}})))?,
+        Ok(Value::Null)
+    );
     let index = app.world().get::<Index>(entity).ok_or("Missing index")?;
     assert!(index.entries.is_empty());
     assert!(matches!(index.positions.get(&5), Some(Position { x: 9 })));
+    assert!(!index.positions.contains_key(&6));
+    Ok(())
+}
+
+#[derive(Reflect, Hash, PartialEq, Eq)]
+struct Label(String);
+
+#[derive(Reflect, Hash, PartialEq, Eq)]
+enum Slot {
+    Main,
+    Named(Label),
+}
+
+#[derive(Reflect)]
+struct Selection {
+    active: HashSet<Slot>,
+    count:  u32,
+}
+
+#[derive(Resource, Reflect)]
+#[reflect(Resource)]
+struct Slots {
+    items:     HashMap<Slot, Position>,
+    selection: Selection,
+}
+
+#[test]
+fn dynamic_patches_reject_held_keys_without_reflected_hashes_and_the_next_request_runs()
+-> Result<(), String> {
+    let mut app = app();
+    let named = || Slot::Named(Label("a".into()));
+    app.register_type::<Slots>().insert_resource(Slots {
+        items:     HashMap::from([
+            (Slot::Main, Position { x: 1 }),
+            (named(), Position { x: 2 }),
+        ]),
+        selection: Selection {
+            active: HashSet::from([Slot::Main, named()]),
+            count:  2,
+        },
+    });
+    // A partial parent alone cannot keep a complete set dynamic.
+    app.world()
+        .resource::<AppTypeRegistry>()
+        .write()
+        .overwrite_registration(TypeRegistration::of::<HashSet<Slot>>());
+    let method = brp::BRP_MUTATE_RESOURCE_METHOD;
+    let request =
+        |path: &str, value: Value| json!({"resource":Slots::type_path(),"path":path,"value":value});
+    for params in [
+        request("items", json!({"Main":{}})),
+        request("selection", json!({"active":["Main"]})),
+    ] {
+        assert_unhashable(call(&mut app, method, params)?, Slot::type_path());
+        let slots = app.world().resource::<Slots>();
+        assert!(slots.items.contains_key(&named()));
+        assert!(slots.selection.active.contains(&named()));
+    }
+    app.update();
+    let concrete = request("items", json!({"Main":{"x":7}}));
+    assert_eq!(call(&mut app, method, concrete)?, Ok(Value::Null));
+    let slots = app.world().resource::<Slots>();
+    assert!(matches!(
+        slots.items.get(&Slot::Main),
+        Some(Position { x: 7 })
+    ));
+    assert!(!slots.items.contains_key(&named()));
     Ok(())
 }
 
